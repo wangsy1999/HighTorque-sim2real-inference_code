@@ -9,6 +9,7 @@
 #include <memory>
 #include <deque>
 #include <shared_mutex>
+#include <string>
 #include <vector>
 
 #ifdef PLATFORM_ARM
@@ -32,7 +33,9 @@ namespace hightorque_rl_inference
             bool loadPolicy();
             void updateObservation();
             void updateAction();
+            void resetHistory();
             void quat2euler();
+            void computeProjectedGravity();
 
             void robotStateCallback(const sensor_msgs::JointState::ConstPtr& msg);
             void motorStateCallback(const sensor_msgs::JointState::ConstPtr& msg);
@@ -51,9 +54,11 @@ namespace hightorque_rl_inference
             std::string modelType_;
             std::string policyPath_;
             int numActions_;
+            int cmdJointSize_;
             int numSingleObs_;
             int frameStack_;
             double rlCtrlFreq_;
+            double cycleTime_;
             double clipObs_;
 
             double cmdLinVelScale_;
@@ -62,21 +67,35 @@ namespace hightorque_rl_inference
             double rbtLinVelScale_;
             double rbtAngVelScale_;
             double actionScale_;
+            double standbyActionScale_;
 
+            double cmdVelXMin_;
+            double cmdVelXMax_;
+            double cmdVelYMin_;
+            double cmdVelYMax_;
+            double cmdVelYawMin_;
+            double cmdVelYawMax_;
+
+            // 一级裁剪：策略原始输出限幅（对齐训练 normalization.clip_actions）
             std::vector<float> clipActionsLower_;
             std::vector<float> clipActionsUpper_;
 
-            // Robot关节数据（相对位置，来自rbt_state话题）
+            // 二级裁剪：缩放后目标关节角安全限幅（对齐实机 clip_output_lower/upper）
+            std::vector<float> clipOutputLower_;
+            std::vector<float> clipOutputUpper_;
+
+            // Robot关节数据（机器人坐标系下位置/速度，来自 /sim2real_master_node/rbt_state）
             Eigen::VectorXd robotJointPositions_;
             Eigen::VectorXd robotJointVelocities_;
 
-            // Motor关节数据（绝对角度，来自mtr_state话题，用于策略推理）
+            // Motor关节数据（电机坐标系下位置/速度，来自 /sim2real_master_node/mtr_state）
             Eigen::VectorXd motorJointPositions_;
             Eigen::VectorXd motorJointVelocities_;
-            std::shared_timed_mutex mutex_; // 数据互斥锁
+            std::shared_timed_mutex mutex_; // 传感器数据互斥锁
 
             Eigen::Quaterniond quat_;
             Eigen::Vector3d eulerAngles_;
+            Eigen::Vector3d projectedGravity_;
             Eigen::Vector3d baseAngVel_;
 
             Eigen::Vector3d command_;
@@ -85,13 +104,20 @@ namespace hightorque_rl_inference
             std::deque<Eigen::VectorXd> histObs_;
             Eigen::MatrixXd obsInput_;
 
-            Eigen::VectorXd action_;
+            // rawAction_ 保存未乘 actionScale_ 的策略原始输出（供下一帧 obs[29:41] 使用）
+            Eigen::VectorXd rawAction_;
 
+            // 策略默认关节角（训练 default_joint_angles，Mini Pi 为全 0，因底层 pi_pd_config 已含 urdf_offset）
+            std::vector<double> defaultDofPos_;
+            // 策略顺序到 rbt_state / /pi_all 顺序的映射与方向（Mini Pi 下默认为 0..11 与全 +1）
+            std::vector<int> policyToRbtMap_;
+            std::vector<int> jointDirection_;
+
+            // 参考底层 pi_pd_config.yaml 的电机空间参数（用于 mtr_state 映射）
             std::vector<double> urdfOffset_;
             std::vector<int> motorDirection_;
-            std::vector<int> actualToPolicyMap_; // 输入关节顺序映射：从mtr_state顺序到policy训练时的顺序
+            std::vector<int> actualToPolicyMap_;
 
-            double stepsPeriod_;
             double step_;
 
             bool quit_;
@@ -99,6 +125,7 @@ namespace hightorque_rl_inference
             bool imuReceived_;
 
 #ifdef PLATFORM_ARM
+            bool rknnInitialized_{false};
             rknn_context ctx_{};
             rknn_input_output_num ioNum_{};
             rknn_input rknnInputs_[1]{};
@@ -118,4 +145,3 @@ namespace hightorque_rl_inference
 } // namespace hightorque_rl_inference
 
 #endif
-

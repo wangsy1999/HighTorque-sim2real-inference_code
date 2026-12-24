@@ -9,9 +9,7 @@
     <!-- Optional: Specify config file path, defaults to config_example.yaml -->
     <!-- <param name="config_file" value="$(find hightorque_rl_inference)/config_example.yaml"/> -->
     
-    <!-- 可选：覆盖模型类型 -->
-    <!-- Optional: Override model type -->
-    <param name="model_type" value="pi_plus"/>
+    <!-- 目标机型：对齐 hightorque_rl_control_box (joy_control_pi.launch) -->
+    <param name="model_type" value="pi"/>
   </node>
 </launch>
-

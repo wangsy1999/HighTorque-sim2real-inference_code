@@ -1,38 +1,75 @@
 ########################################   rl parameters   ########################################
+# Aligned with:
+#   - Training: Mini_Pi_RL_Baseline / logs/Pai_ppo/Dec22_17-17-55_v1 (model_10001.pt)
+#   - Hardware: hightorque_rl_control_box / Mini Pi 12-DoF (model_type: "pi", pi_pd_config.yaml)
 
-# 基本参数
+# 目标机型与发布关节数（发布 /pi_all, /pi_preset）
+model_type: "pi"
+cmd_joint_size: 12
+
+# 基本参数 (47 x 15 = 705)
 num_actions: 12
-num_single_obs: 36
-frame_stack: 1
+num_single_obs: 47
+frame_stack: 15
 
-# 模型路径
-policy_name: "policy_0322_12dof_4000.rknn"
+# 模型路径（位于 policy/ 目录下）
+policy_name: "pai_ppo_dec22_v1_10001_rk3588.rknn"
 
-# 控制频率 (dt * decimation = 0.001 * 10 = 100Hz)
+# 控制频率 (dt * decimation = 0.001 * 20 = 0.02s -> 50Hz，对齐 PaiCfg)
 dt: 0.001
-decimation: 10
+decimation: 20
 
-# 步态周期参数
-frequency: 0.5
+# 步态周期 [s]（对齐 PaiCfg.rewards.cycle_time = 0.6s）
+cycle_time: 0.6
 
-# 观测值缩放参数
-cmd_lin_vel_scale: 1.0
-cmd_ang_vel_scale: 1.25
+# 观测值缩放参数（对齐 PaiCfg.normalization.obs_scales）
+cmd_lin_vel_scale: 2.0
+cmd_ang_vel_scale: 1.0
 rbt_lin_pos_scale: 1.0
-rbt_lin_vel_scale: 1.0
+rbt_lin_vel_scale: 0.05
 rbt_ang_vel_scale: 1.0
 
-# 观测值裁剪
+# 速度指令限幅（对齐 PaiCfg.commands.ranges；heading_command 下 yaw 裁剪到 [-1.0, 1.0]）
+cmd_vel_x_min: -0.30
+cmd_vel_x_max:  0.60
+cmd_vel_y_min: -0.30
+cmd_vel_y_max:  0.30
+cmd_vel_yaw_min: -1.00
+cmd_vel_yaw_max:  1.00
+
+# 观测值裁剪（对齐 PaiCfg.normalization.clip_observations）
 clip_obs: 18.0
 
-# 动作限制
-clip_actions_lower: [-1.00, -0.40, -0.60, -1.30, -0.75, -0.30, -1.00, -0.40, -0.60, -1.30, -0.75, -0.30]
-clip_actions_upper: [1.00,  0.40,  0.60,  1.30,  0.75,  0.30,  1.00,  0.40,  0.60,  1.30,  0.75,  0.30]
+# 一级裁剪：策略原始输出限幅（对齐 PaiCfg.normalization.clip_actions = 18.0，用于 obs[29:41]）
+clip_actions_lower: [-18.0, -18.0, -18.0, -18.0, -18.0, -18.0,
+                     -18.0, -18.0, -18.0, -18.0, -18.0, -18.0]
+clip_actions_upper: [ 18.0,  18.0,  18.0,  18.0,  18.0,  18.0,
+                      18.0,  18.0,  18.0,  18.0,  18.0,  18.0]
 
-# 动作缩放
-action_scale: 1.0
+# 二级裁剪：缩放后目标关节角物理安全限幅 [rad]（参考 control_box walk/humanoidgym.yaml）
+# 顺序: [L_hip_pitch, L_hip_roll, L_thigh, L_calf, L_ankle_pitch, L_ankle_roll,
+#        R_hip_pitch, R_hip_roll, R_thigh, R_calf, R_ankle_pitch, R_ankle_roll]
+clip_output_lower: [-1.00, -0.45, -0.65, -1.30, -0.75, -0.40,
+                    -1.00, -0.45, -0.65, -1.30, -0.75, -0.40]
+clip_output_upper: [ 1.00,  0.45,  0.65,  1.30,  0.75,  0.40,
+                     1.00,  0.45,  0.65,  1.30,  0.75,  0.40]
 
-# 电机配置
-motor_direction: [1, 1, -1, -1, 1, 1, -1, 1, -1, 1, -1, 1]
+# 动作缩放（对齐 PaiCfg.control.action_scale = 0.25）
+action_scale: 0.25
+standby_action_scale: 0.05
+
+# 机器人空间映射与默认角（底层 LowlevelControllerNode 已按 pi_pd_config.yaml 应用了
+# urdf_offset [-0.25, 0, 0, 0.65, -0.40, 0]、direction 和 map_index，
+# 因此 /sim2real_master_node/rbt_state 与 /pi_all 顺序和零位已直接对齐 Isaac Gym URDF）
+default_dof_pos: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+                  0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+policy_to_rbt_map: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+joint_direction: [1, 1, 1, 1, 1, 1,
+                  1, 1, 1, 1, 1, 1]
+
+# 底层电机空间参考参数（对齐 control_box/install/share/sim2real/config/pi_config/pi_pd_config.yaml）
+motor_direction: [1,  1, -1, -1,  1,  1,
+                 -1,  1, -1,  1, -1,  1]
 map_index: [5, 4, 3, 2, 1, 0, 11, 10, 9, 8, 7, 6]
-urdf_dof_pos_offset: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+urdf_dof_pos_offset: [-0.25, 0.00, 0.00, 0.65, -0.40, 0.00,
+                      -0.25, 0.00, 0.00, 0.65, -0.40, 0.00]

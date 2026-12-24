@@ -2,25 +2,27 @@
  * @file hightorque_rl_inference.cpp
  * @brief HighTorque RL Inference Package - Main implementation
  *        高擎机电强化学习推理功能包 - 主实现文件
- * 
- * This file implements the core reinforcement learning inference system for
- * humanoid robot control. It handles:
- * - RKNN model loading and inference
- * - Observation space processing (36-dim with gait phase, velocities, joint states, IMU)
- * - Action space generation (12 DOF joint commands)
- * - State machine for safe mode transitions (NOT_READY -> STANDBY -> RUNNING)
- * - ROS topic subscriptions and publications
- * 
- * 本文件实现了人形机器人控制的核心强化学习推理系统。它处理：
- * - RKNN 模型加载和推理
- * - 观测空间处理（36维，包含步态相位、速度、关节状态、IMU）
- * - 动作空间生成（12自由度关节指令）
- * - 安全模式转换的状态机（未就绪 -> 待机 -> 运行）
- * - ROS 话题订阅和发布
- * 
- * @author 高擎机电 (HighTorque Robotics)
- * @date 2025
- * @copyright Copyright (c) 2025 高擎机电 (HighTorque Robotics)
+ *
+ * Aligned with Mini_Pi_RL_Baseline (Pai_ppo / Dec22_17-17-55_v1) and
+ * hightorque_rl_control_box (Mini Pi 12-DoF, model_type = "pi").
+ *
+ * Observation vector (47-dim single frame x 15 frame stack = 705-dim):
+ * - [0-1]  : Gait phase [sin(2*pi*phase), cos(2*pi*phase)], cycle_time = 0.6 s
+ * - [2-4]  : Scaled velocity commands [vx*2.0, vy*2.0, dyaw*1.0]
+ * - [5-16] : Joint positions (q - default_dof_pos) * 1.0 (12 DoF)
+ * - [17-28]: Joint velocities dq * 0.05 (12 DoF)
+ * - [29-40]: Previous raw actions clipped to [-18, 18] (12 DoF)
+ * - [41-43]: Base angular velocity * 1.0 (3-axis)
+ * - [44-46]: Projected gravity in body frame: q.conjugate() * [0, 0, -1] (3-axis)
+ *
+ * Joint order (matches Isaac Gym URDF and pi_pd_config.yaml):
+ * [l_hip_pitch, l_hip_roll, l_thigh, l_calf, l_ankle_pitch, l_ankle_roll,
+ *  r_hip_pitch, r_hip_roll, r_thigh, r_calf, r_ankle_pitch, r_ankle_roll]
+ *
+ * Note on hardware zero/direction:
+ * LowlevelControllerNode (sim2real_master_node with pi_pd_config.yaml) already applies
+ * map_index, direction, and urdf_offset [-0.25, 0, 0, 0.65, -0.40, 0, ...] between
+ * physical motors and the robot-frame topics (/sim2real_master_node/rbt_state and /pi_all).
  */
 
 #include "hightorque_rl_inference/hightorque_rl_inference.h"
@@ -28,6 +30,7 @@
 #include <cmath>
 #include <cstring>
 #include <atomic>
+#include <mutex>
 #include <sensor_msgs/Joy.h>
 #include <sstream>
 #include <yaml-cpp/yaml.h>
@@ -38,7 +41,7 @@ namespace hightorque_rl_inference
 
     static std::atomic<bool> gJoyReady(false);
     static sensor_msgs::Joy gJoyMsg;
-    
+
     /**
      * @brief Joystick callback for capturing button inputs
      *        手柄回调函数，用于捕获按钮输入
@@ -49,58 +52,37 @@ namespace hightorque_rl_inference
         gJoyReady.store(true);
     }
 
-    /**
-     * @brief Load data from file at specific offset
-     *        从文件的特定偏移量加载数据
-     * 
-     * @param fp File pointer / 文件指针
-     * @param ofst Offset in bytes / 字节偏移量
-     * @param sz Size to read / 读取大小
-     * @return unsigned char* Loaded data / 加载的数据
-     */
     static unsigned char* loadData(FILE* fp, size_t ofst, size_t sz)
     {
-        unsigned char* data;
-        int ret;
-
-        data = NULL;
-
         if (NULL == fp)
         {
             return NULL;
         }
 
-        ret = fseek(fp, ofst, SEEK_SET);
+        int ret = fseek(fp, ofst, SEEK_SET);
         if (ret != 0)
         {
             printf("blob seek failure.\n");
             return NULL;
         }
 
-        data = (unsigned char*)malloc(sz);
+        unsigned char* data = (unsigned char*)malloc(sz);
         if (data == NULL)
         {
             printf("buffer malloc failure.\n");
             return NULL;
         }
-        ret = fread(data, 1, sz, fp);
+        size_t readSize = fread(data, 1, sz, fp);
+        if (readSize != sz)
+        {
+            printf("fread size mismatch: read %zu, expected %zu.\n", readSize, sz);
+        }
         return data;
     }
 
-    /**
-     * @brief Read entire file into memory
-     *        将整个文件读入内存
-     * 
-     * @param filename Path to file / 文件路径
-     * @param modelSize Output parameter for file size / 文件大小输出参数
-     * @return unsigned char* File data / 文件数据
-     */
     static unsigned char* readFileData(const char* filename, int* modelSize)
     {
-        FILE* fp;
-        unsigned char* data;
-
-        fp = fopen(filename, "rb");
+        FILE* fp = fopen(filename, "rb");
         if (NULL == fp)
         {
             printf("Open file %s failed.\n", filename);
@@ -110,36 +92,65 @@ namespace hightorque_rl_inference
         fseek(fp, 0, SEEK_END);
         int size = ftell(fp);
 
-        data = loadData(fp, 0, size);
+        unsigned char* data = loadData(fp, 0, size);
         fclose(fp);
 
         *modelSize = size;
         return data;
     }
 
-    /**
-     * @brief Constructor - loads configuration from YAML file
-     *        构造函数 - 从 YAML 文件加载配置
-     * 
-     * This constructor reads all configuration parameters from config_example.yaml,
-     * including model paths, scaling factors, joint limits, and motor mappings.
-     * 
-     * 此构造函数从 config_example.yaml 读取所有配置参数，
-     * 包括模型路径、缩放因子、关节限制和电机映射。
-     * 
-     * @param nh ROS node handle / ROS 节点句柄
-     */
     HighTorqueRLInference::HighTorqueRLInference(std::shared_ptr<ros::NodeHandle> nh)
         : nh_(nh), quit_(false), stateReceived_(false), imuReceived_(false)
     {
         ROS_INFO("=== Loading configuration from YAML ===");
 
-        // 获取配置文件路径
+        // 默认值对齐 Mini_Pi_RL_Baseline (Pai_ppo / Dec22_17-17-55_v1) 与 Mini Pi (12-DoF)
+        numActions_ = 12;
+        cmdJointSize_ = 12;
+        numSingleObs_ = 47;
+        frameStack_ = 15;
+        rlCtrlFreq_ = 50.0;
+        cycleTime_ = 0.6;
+        clipObs_ = 18.0;
+
+        cmdLinVelScale_ = 2.0;
+        cmdAngVelScale_ = 1.0;
+        rbtLinPosScale_ = 1.0;
+        rbtLinVelScale_ = 0.05;
+        rbtAngVelScale_ = 1.0;
+        actionScale_ = 0.25;
+        standbyActionScale_ = 0.05;
+
+        cmdVelXMin_ = -0.30;
+        cmdVelXMax_ = 0.60;
+        cmdVelYMin_ = -0.30;
+        cmdVelYMax_ = 0.30;
+        cmdVelYawMin_ = -1.00;
+        cmdVelYawMax_ = 1.00;
+
+        clipActionsLower_.assign(numActions_, -18.0f);
+        clipActionsUpper_.assign(numActions_, 18.0f);
+        clipOutputLower_ = {-1.00f, -0.45f, -0.65f, -1.30f, -0.75f, -0.40f,
+                            -1.00f, -0.45f, -0.65f, -1.30f, -0.75f, -0.40f};
+        clipOutputUpper_ = {1.00f, 0.45f, 0.65f, 1.30f, 0.75f, 0.40f,
+                            1.00f, 0.45f, 0.65f, 1.30f, 0.75f, 0.40f};
+
+        defaultDofPos_.assign(numActions_, 0.0);
+        policyToRbtMap_ = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+        jointDirection_.assign(numActions_, 1);
+
+        // 对齐 pi_pd_config.yaml（仅用于 mtr_state 映射及配置参考）
+        motorDirection_ = {1, 1, -1, -1, 1, 1, -1, 1, -1, 1, -1, 1};
+        actualToPolicyMap_ = {5, 4, 3, 2, 1, 0, 11, 10, 9, 8, 7, 6};
+        urdfOffset_ = {-0.25, 0.00, 0.00, 0.65, -0.40, 0.00,
+                       -0.25, 0.00, 0.00, 0.65, -0.40, 0.00};
+
         std::string pkgPath = ros::package::getPath("hightorque_rl_inference");
         std::string configFile = pkgPath + "/config_example.yaml";
-
-        // 从参数服务器获取配置文件路径（可选覆盖）
         nh_->param<std::string>("config_file", configFile, configFile);
+
+        std::string policyName = "pai_ppo_dec22_v1_10001_rk3588.rknn";
+        modelType_ = "pi";
 
         ROS_INFO("Loading config from: %s", configFile.c_str());
 
@@ -147,34 +158,86 @@ namespace hightorque_rl_inference
         {
             YAML::Node config = YAML::LoadFile(configFile);
 
-            // 读取基本参数（使用正确的默认值）
-            numActions_ = config["num_actions"].as<int>(12);
-            numSingleObs_ = config["num_single_obs"].as<int>(36);
-            frameStack_ = config["frame_stack"].as<int>(1);
-            clipObs_ = config["clip_obs"].as<double>(18.0);
+            numActions_ = config["num_actions"].as<int>(numActions_);
+            cmdJointSize_ = config["cmd_joint_size"].as<int>(numActions_);
+            numSingleObs_ = config["num_single_obs"].as<int>(numSingleObs_);
+            frameStack_ = config["frame_stack"].as<int>(frameStack_);
+            clipObs_ = config["clip_obs"].as<double>(clipObs_);
 
-            // 读取策略名称并构建完整路径
-            std::string policyName = config["policy_name"].as<std::string>("policy_0322_12dof_4000.rknn");
-            policyPath_ = pkgPath + "/policy/" + policyName;
+            if (config["model_type"])
+            {
+                modelType_ = config["model_type"].as<std::string>();
+            }
+            policyName = config["policy_name"].as<std::string>(policyName);
 
-            // 读取控制频率
             double dt = config["dt"].as<double>(0.001);
-            int decimation = config["decimation"].as<int>(10);
+            int decimation = config["decimation"].as<int>(20);
             rlCtrlFreq_ = 1.0 / (dt * decimation);
 
-            // 读取缩放参数（使用正确的默认值）
-            cmdLinVelScale_ = config["cmd_lin_vel_scale"].as<double>(1.0);
-            cmdAngVelScale_ = config["cmd_ang_vel_scale"].as<double>(1.25);
-            rbtLinPosScale_ = config["rbt_lin_pos_scale"].as<double>(1.0);
-            rbtLinVelScale_ = config["rbt_lin_vel_scale"].as<double>(1.0);
-            rbtAngVelScale_ = config["rbt_ang_vel_scale"].as<double>(1.0);
-            actionScale_ = config["action_scale"].as<double>(1.0);
+            if (config["cycle_time"])
+            {
+                cycleTime_ = config["cycle_time"].as<double>();
+            }
+            else if (config["frequency"])
+            {
+                // 兼容 hightorque_rl_control_box/walk/humanoidgym.yaml 的命名习惯（frequency 字段实际为周期秒数）
+                cycleTime_ = config["frequency"].as<double>();
+            }
 
-            // 读取动作限制
-            std::vector<double> clipLower = config["clip_actions_lower"].as<std::vector<double>>();
-            std::vector<double> clipUpper = config["clip_actions_upper"].as<std::vector<double>>();
+            cmdLinVelScale_ = config["cmd_lin_vel_scale"].as<double>(cmdLinVelScale_);
+            cmdAngVelScale_ = config["cmd_ang_vel_scale"].as<double>(cmdAngVelScale_);
+            rbtLinPosScale_ = config["rbt_lin_pos_scale"].as<double>(rbtLinPosScale_);
+            rbtLinVelScale_ = config["rbt_lin_vel_scale"].as<double>(rbtLinVelScale_);
+            rbtAngVelScale_ = config["rbt_ang_vel_scale"].as<double>(rbtAngVelScale_);
+            actionScale_ = config["action_scale"].as<double>(actionScale_);
+            standbyActionScale_ = config["standby_action_scale"].as<double>(standbyActionScale_);
 
-            // 读取电机配置
+            cmdVelXMin_ = config["cmd_vel_x_min"].as<double>(cmdVelXMin_);
+            cmdVelXMax_ = config["cmd_vel_x_max"].as<double>(cmdVelXMax_);
+            cmdVelYMin_ = config["cmd_vel_y_min"].as<double>(cmdVelYMin_);
+            cmdVelYMax_ = config["cmd_vel_y_max"].as<double>(cmdVelYMax_);
+            cmdVelYawMin_ = config["cmd_vel_yaw_min"].as<double>(cmdVelYawMin_);
+            cmdVelYawMax_ = config["cmd_vel_yaw_max"].as<double>(cmdVelYawMax_);
+
+            if (config["clip_actions_lower"] && config["clip_actions_upper"])
+            {
+                std::vector<double> clipLower = config["clip_actions_lower"].as<std::vector<double>>();
+                std::vector<double> clipUpper = config["clip_actions_upper"].as<std::vector<double>>();
+                clipActionsLower_.assign(numActions_, -18.0f);
+                clipActionsUpper_.assign(numActions_, 18.0f);
+                for (int i = 0; i < numActions_ && i < (int)clipLower.size() && i < (int)clipUpper.size(); ++i)
+                {
+                    clipActionsLower_[i] = static_cast<float>(clipLower[i]);
+                    clipActionsUpper_[i] = static_cast<float>(clipUpper[i]);
+                }
+            }
+
+            if (config["clip_output_lower"] && config["clip_output_upper"])
+            {
+                std::vector<double> outLower = config["clip_output_lower"].as<std::vector<double>>();
+                std::vector<double> outUpper = config["clip_output_upper"].as<std::vector<double>>();
+                clipOutputLower_.assign(numActions_, -1.5f);
+                clipOutputUpper_.assign(numActions_, 1.5f);
+                for (int i = 0; i < numActions_ && i < (int)outLower.size() && i < (int)outUpper.size(); ++i)
+                {
+                    clipOutputLower_[i] = static_cast<float>(outLower[i]);
+                    clipOutputUpper_[i] = static_cast<float>(outUpper[i]);
+                }
+            }
+
+            if (config["default_dof_pos"])
+            {
+                defaultDofPos_ = config["default_dof_pos"].as<std::vector<double>>();
+            }
+            if (config["policy_to_rbt_map"])
+            {
+                policyToRbtMap_ = config["policy_to_rbt_map"].as<std::vector<int>>();
+            }
+            if (config["joint_direction"])
+            {
+                jointDirection_ = config["joint_direction"].as<std::vector<int>>();
+            }
+
             if (config["motor_direction"])
             {
                 motorDirection_ = config["motor_direction"].as<std::vector<int>>();
@@ -188,83 +251,59 @@ namespace hightorque_rl_inference
                 actualToPolicyMap_ = config["map_index"].as<std::vector<int>>();
             }
 
-            // 模型类型（可从launch文件覆盖）
-            nh_->param<std::string>("model_type", modelType_, "pi_plus");
-
-            ROS_INFO("YAML config loaded successfully:");
-            ROS_INFO("  num_actions: %d", numActions_);
-            ROS_INFO("  num_single_obs: %d", numSingleObs_);
-            ROS_INFO("  frame_stack: %d", frameStack_);
-            ROS_INFO("  rl_ctrl_freq: %.1f Hz", rlCtrlFreq_);
-            ROS_INFO("  policy_path: %s", policyPath_.c_str());
-            ROS_INFO("  action_scale: %.2f", actionScale_);
-
-            clipActionsLower_.resize(numActions_);
-            clipActionsUpper_.resize(numActions_);
-            for (int i = 0; i < numActions_ && i < (int)clipLower.size(); ++i)
-            {
-                clipActionsLower_[i] = static_cast<float>(clipLower[i]);
-                clipActionsUpper_[i] = static_cast<float>(clipUpper[i]);
-            }
+            ROS_INFO("YAML config loaded successfully.");
         }
         catch (const YAML::Exception& e)
         {
             ROS_ERROR("YAML parsing error: %s", e.what());
-            ROS_ERROR("Using default parameters from original launch file");
-
-            // 使用 launch 文件中的正确默认值
-            numActions_ = 12;
-            numSingleObs_ = 36;
-            frameStack_ = 1;
-            rlCtrlFreq_ = 100.0;
-            clipObs_ = 18.0;
-            cmdLinVelScale_ = 1.0;
-            cmdAngVelScale_ = 1.25;
-            rbtLinPosScale_ = 1.0;
-            rbtLinVelScale_ = 1.0;
-            rbtAngVelScale_ = 1.0;
-            actionScale_ = 1.0;
-            policyPath_ = pkgPath + "/policy/policy_0322_12dof_4000.rknn";
-            modelType_ = "pi_plus";
-            stepsPeriod_ = 60.0;
-
-            // launch 文件中的正确限位
-            std::vector<float> lower = {-1.00, -0.40, -0.60, -1.30, -0.75, -0.30, -1.00, -0.40, -0.60, -1.30, -0.75, -0.30};
-            std::vector<float> upper = {1.00, 0.40, 0.60, 1.30, 0.75, 0.30, 1.00, 0.40, 0.60, 1.30, 0.75, 0.30};
-            clipActionsLower_ = lower;
-            clipActionsUpper_ = upper;
-
-            // launch 文件中的电机配置
-            motorDirection_ = {1, 1, -1, -1, 1, 1, -1, 1, -1, 1, -1, 1};
-            actualToPolicyMap_ = {5, 4, 3, 2, 1, 0, 11, 10, 9, 8, 7, 6};
+            ROS_ERROR("Using built-in Mini Pi (Pai_ppo Dec22_v1) default parameters.");
         }
 
-        robotJointPositions_ = Eigen::VectorXd::Zero(numActions_);
-        robotJointVelocities_ = Eigen::VectorXd::Zero(numActions_);
-        motorJointPositions_ = Eigen::VectorXd::Zero(numActions_);
-        motorJointVelocities_ = Eigen::VectorXd::Zero(numActions_);
-        eulerAngles_ = Eigen::Vector3d::Zero();
-        baseAngVel_ = Eigen::Vector3d::Zero();
-        command_ = Eigen::Vector3d::Zero();
-        action_ = Eigen::VectorXd::Zero(numActions_);
+        // 允许 launch / ROS 参数服务器显式覆盖（仅在参数存在时覆盖，不再误覆盖 YAML 配置）
+        nh_->getParam("model_type", modelType_);
+        nh_->getParam("urdf_dof_pos_offset", urdfOffset_);
+        nh_->getParam("motor_direction", motorDirection_);
+        nh_->getParam("actual_to_policy_map", actualToPolicyMap_);
+        nh_->getParam("cycle_time", cycleTime_);
+        nh_->getParam("cmd_joint_size", cmdJointSize_);
 
-        observations_ = Eigen::VectorXd::Zero(numSingleObs_);
-        for (int i = 0; i < frameStack_; ++i)
+        if (policyName.empty() || policyName[0] != '/')
         {
-            histObs_.push_back(Eigen::VectorXd::Zero(numSingleObs_));
+            policyPath_ = pkgPath + "/policy/" + policyName;
         }
-        obsInput_ = Eigen::MatrixXd::Zero(1, numSingleObs_ * frameStack_);
+        else
+        {
+            policyPath_ = policyName;
+        }
 
-        quat_ = Eigen::Quaterniond::Identity();
+        if (cycleTime_ <= 1e-6)
+        {
+            ROS_WARN("Invalid cycle_time %.4f, fallback to 0.6 s", cycleTime_);
+            cycleTime_ = 0.6;
+        }
+        if (cmdJointSize_ < numActions_)
+        {
+            cmdJointSize_ = numActions_;
+        }
 
-        nh_->param<std::vector<double>>("urdf_dof_pos_offset", urdfOffset_, std::vector<double>(numActions_, 0.0));
-        nh_->param<std::vector<int>>("motor_direction", motorDirection_, std::vector<int>(numActions_, 1));
-
-        std::vector<int> defaultMap(numActions_);
+        std::vector<int> identityMap(numActions_);
         for (int i = 0; i < numActions_; ++i)
-            defaultMap[i] = i;
-        nh_->param<std::vector<int>>("actual_to_policy_map", actualToPolicyMap_, defaultMap);
+        {
+            identityMap[i] = i;
+        }
 
+        if (defaultDofPos_.size() != static_cast<size_t>(numActions_))
+        {
+            defaultDofPos_.assign(numActions_, 0.0);
+        }
+        if (policyToRbtMap_.size() != static_cast<size_t>(numActions_))
+        {
+            policyToRbtMap_ = identityMap;
+        }
+        if (jointDirection_.size() != static_cast<size_t>(numActions_))
+        {
+            jointDirection_.assign(numActions_, 1);
+        }
         if (urdfOffset_.size() != static_cast<size_t>(numActions_))
         {
             urdfOffset_.assign(numActions_, 0.0);
@@ -275,17 +314,65 @@ namespace hightorque_rl_inference
         }
         if (actualToPolicyMap_.size() != static_cast<size_t>(numActions_))
         {
-            actualToPolicyMap_ = defaultMap;
+            actualToPolicyMap_ = identityMap;
         }
 
-        nh_->param<double>("steps_period", stepsPeriod_, 60.0);
+        ROS_INFO("Inference configuration summary:");
+        ROS_INFO("  model_type: %s (cmd_joint_size: %d)", modelType_.c_str(), cmdJointSize_);
+        ROS_INFO("  num_actions: %d", numActions_);
+        ROS_INFO("  num_single_obs: %d, frame_stack: %d (total obs: %d)",
+                 numSingleObs_, frameStack_, numSingleObs_ * frameStack_);
+        ROS_INFO("  rl_ctrl_freq: %.1f Hz, cycle_time: %.3f s", rlCtrlFreq_, cycleTime_);
+        ROS_INFO("  obs_scales: cmd_lin=%.2f, cmd_ang=%.2f, dof_pos=%.2f, dof_vel=%.3f, ang_vel=%.2f",
+                 cmdLinVelScale_, cmdAngVelScale_, rbtLinPosScale_, rbtLinVelScale_, rbtAngVelScale_);
+        ROS_INFO("  action_scale: %.3f (standby: %.3f)", actionScale_, standbyActionScale_);
+        ROS_INFO("  cmd_vel limits: x=[%.2f, %.2f], y=[%.2f, %.2f], yaw=[%.2f, %.2f]",
+                 cmdVelXMin_, cmdVelXMax_, cmdVelYMin_, cmdVelYMax_, cmdVelYawMin_, cmdVelYawMax_);
+        ROS_INFO("  policy_path: %s", policyPath_.c_str());
+
+        robotJointPositions_ = Eigen::VectorXd::Zero(numActions_);
+        robotJointVelocities_ = Eigen::VectorXd::Zero(numActions_);
+        motorJointPositions_ = Eigen::VectorXd::Zero(numActions_);
+        motorJointVelocities_ = Eigen::VectorXd::Zero(numActions_);
+        eulerAngles_ = Eigen::Vector3d::Zero();
+        projectedGravity_ = Eigen::Vector3d(0.0, 0.0, -1.0);
+        baseAngVel_ = Eigen::Vector3d::Zero();
+        command_ = Eigen::Vector3d::Zero();
+        rawAction_ = Eigen::VectorXd::Zero(numActions_);
+
+        observations_ = Eigen::VectorXd::Zero(numSingleObs_);
+        for (int i = 0; i < frameStack_; ++i)
+        {
+            histObs_.push_back(Eigen::VectorXd::Zero(numSingleObs_));
+        }
+        obsInput_ = Eigen::MatrixXd::Zero(1, numSingleObs_ * frameStack_);
+
+        quat_ = Eigen::Quaterniond::Identity();
         step_ = 0.0;
     }
 
     HighTorqueRLInference::~HighTorqueRLInference()
     {
         quit_ = true;
-        rknn_destroy(ctx_);
+#ifdef PLATFORM_ARM
+        if (rknnInitialized_)
+        {
+            rknn_destroy(ctx_);
+            rknnInitialized_ = false;
+        }
+#endif
+    }
+
+    void HighTorqueRLInference::resetHistory()
+    {
+        step_ = 0.0;
+        rawAction_.setZero();
+        observations_.setZero();
+        for (auto& frame : histObs_)
+        {
+            frame.setZero();
+        }
+        obsInput_.setZero();
     }
 
     bool HighTorqueRLInference::init()
@@ -296,8 +383,8 @@ namespace hightorque_rl_inference
         std::string presetTopic = "/" + modelType_ + "_preset";
         presetPub_ = nh_->advertise<sensor_msgs::JointState>(presetTopic, 10);
 
-        // 增大订阅队列大小，避免在高频控制（100Hz）下丢失消息
-        // 特别是 robotState 和 IMU 数据，对控制精度至关重要
+        ROS_INFO("Publishing joint commands to: %s (preset: %s)", topicName.c_str(), presetTopic.c_str());
+
         robotStateSub_ = nh_->subscribe("/sim2real_master_node/rbt_state", 100, &HighTorqueRLInference::robotStateCallback, this);
         motorStateSub_ = nh_->subscribe("/sim2real_master_node/mtr_state", 100, &HighTorqueRLInference::motorStateCallback, this);
         imuSub_ = nh_->subscribe("/imu/data", 100, &HighTorqueRLInference::imuCallback, this);
@@ -317,11 +404,14 @@ namespace hightorque_rl_inference
         }
         if (!stateReceived_ || !imuReceived_)
         {
+            ROS_ERROR("Timeout waiting for robot data! stateReceived=%d, imuReceived=%d",
+                      stateReceived_ ? 1 : 0, imuReceived_ ? 1 : 0);
             return false;
         }
 
         if (!loadPolicy())
         {
+            ROS_ERROR("Failed to load policy from %s", policyPath_.c_str());
             return false;
         }
         return true;
@@ -340,12 +430,54 @@ namespace hightorque_rl_inference
         free(modelData);
         if (ret < 0)
         {
+            ROS_ERROR("rknn_init failed! ret=%d", ret);
             return false;
         }
+        rknnInitialized_ = true;
+
         ret = rknn_query(ctx_, RKNN_QUERY_IN_OUT_NUM, &ioNum_, sizeof(ioNum_));
         if (ret < 0)
         {
+            ROS_ERROR("rknn_query RKNN_QUERY_IN_OUT_NUM failed! ret=%d", ret);
             return false;
+        }
+
+        if (ioNum_.n_input < 1 || ioNum_.n_output < 1)
+        {
+            ROS_ERROR("Invalid RKNN io count: n_input=%u, n_output=%u", ioNum_.n_input, ioNum_.n_output);
+            return false;
+        }
+
+        rknn_tensor_attr inputAttr;
+        memset(&inputAttr, 0, sizeof(inputAttr));
+        inputAttr.index = 0;
+        ret = rknn_query(ctx_, RKNN_QUERY_INPUT_ATTR, &inputAttr, sizeof(inputAttr));
+        if (ret == RKNN_SUCC)
+        {
+            ROS_INFO("RKNN input[0]: name=%s, n_elems=%u, type=%d, fmt=%d",
+                     inputAttr.name, inputAttr.n_elems, inputAttr.type, inputAttr.fmt);
+            if (static_cast<Eigen::Index>(inputAttr.n_elems) != obsInput_.size())
+            {
+                ROS_ERROR("RKNN input element count mismatch! model=%u, config=%td (num_single_obs=%d * frame_stack=%d)",
+                          inputAttr.n_elems, obsInput_.size(), numSingleObs_, frameStack_);
+                return false;
+            }
+        }
+
+        rknn_tensor_attr outputAttr;
+        memset(&outputAttr, 0, sizeof(outputAttr));
+        outputAttr.index = 0;
+        ret = rknn_query(ctx_, RKNN_QUERY_OUTPUT_ATTR, &outputAttr, sizeof(outputAttr));
+        if (ret == RKNN_SUCC)
+        {
+            ROS_INFO("RKNN output[0]: name=%s, n_elems=%u, type=%d",
+                     outputAttr.name, outputAttr.n_elems, outputAttr.type);
+            if (static_cast<int>(outputAttr.n_elems) != numActions_)
+            {
+                ROS_ERROR("RKNN output element count mismatch! model=%u, config num_actions=%d",
+                          outputAttr.n_elems, numActions_);
+                return false;
+            }
         }
 
         memset(rknnInputs_, 0, sizeof(rknnInputs_));
@@ -358,28 +490,24 @@ namespace hightorque_rl_inference
         memset(rknnOutputs_, 0, sizeof(rknnOutputs_));
         rknnOutputs_[0].want_float = true;
         return true;
+#else
+        ROS_ERROR("Non-ARM build does not include RKNN runtime.");
+        return false;
 #endif
     }
 
     /**
-     * @brief Update observation vector for RL policy
-     *        更新强化学习策略的观测向量
-     * 
-     * Constructs a 36-dimensional observation vector containing:
-     * - [0-1]: Gait phase (sin/cos of step counter)
-     * - [2-4]: Command velocities (x, y, yaw) scaled
-     * - [5-16]: Joint positions (12 DOF) scaled
-     * - [17-28]: Joint velocities (12 DOF) scaled
-     * - [29-31]: Base angular velocity scaled
-     * - [32-34]: Base orientation (Euler angles)
-     * 
-     * 构造一个 36 维观测向量，包含：
-     * - [0-1]: 步态相位（步进计数器的 sin/cos）
-     * - [2-4]: 速度指令（x, y, yaw）缩放后
-     * - [5-16]: 关节位置（12 自由度）缩放后
-     * - [17-28]: 关节速度（12 自由度）缩放后
-     * - [29-31]: 基座角速度缩放后
-     * - [32-34]: 基座姿态（欧拉角）
+     * @brief Update 47-dim observation vector for Pai_ppo policy
+     *        更新强化学习策略的 47 维单帧观测向量并压入 15 帧历史队列
+     *
+     * Layout (exact match to PaiFreeEnv.compute_observations & sim2sim.py):
+     * - [0-1]  : sin(2*pi*phase), cos(2*pi*phase)
+     * - [2-4]  : cmd_x * cmd_lin_vel_scale, cmd_y * cmd_lin_vel_scale, cmd_yaw * cmd_ang_vel_scale
+     * - [5-16] : (dof_pos - default_dof_pos) * rbt_lin_pos_scale (12)
+     * - [17-28]: dof_vel * rbt_lin_vel_scale (12)
+     * - [29-40]: previous raw action clipped to [-18, 18] (12)
+     * - [41-43]: base_ang_vel * rbt_ang_vel_scale (3)
+     * - [44-46]: projected_gravity = q.conjugate() * [0, 0, -1] (3)
      */
     void HighTorqueRLInference::updateObservation()
     {
@@ -387,29 +515,47 @@ namespace hightorque_rl_inference
         {
             observations_.resize(numSingleObs_);
         }
+        observations_.setZero();
 
-        step_ += 1.0 / stepsPeriod_;
+        // 步态相位：STANDBY 保持单位圆零相位 (0, 1)，RUNNING 按控制步长递增
+        if (currentState_ == STANDBY)
+        {
+            observations_[0] = 0.0;
+            observations_[1] = 1.0;
+        }
+        else
+        {
+            observations_[0] = std::sin(2.0 * M_PI * step_);
+            observations_[1] = std::cos(2.0 * M_PI * step_);
+            step_ += (1.0 / rlCtrlFreq_) / cycleTime_;
+            if (step_ >= 1.0)
+            {
+                step_ -= std::floor(step_);
+            }
+        }
 
-        observations_[0] = currentState_ == STANDBY ? 1.0 : std::sin(2 * M_PI * step_);
-        observations_[1] = currentState_ == STANDBY ? -1.0 : std::cos(2 * M_PI * step_);
+        double cmdX = (currentState_ == STANDBY) ? 0.0 : command_[0];
+        double cmdY = (currentState_ == STANDBY) ? 0.0 : command_[1];
+        double cmdYaw = (currentState_ == STANDBY) ? 0.0 : command_[2];
 
-        double cmdX = currentState_ == STANDBY ? 0.0 : command_[0];
-        double cmdY = currentState_ == STANDBY ? 0.0 : command_[1];
-        double cmdYaw = currentState_ == STANDBY ? 0.0 : command_[2];
-
-        observations_[2] = cmdX * cmdLinVelScale_ * (cmdX < 0 ? 0.5 : 1.0);
+        observations_[2] = cmdX * cmdLinVelScale_;
         observations_[3] = cmdY * cmdLinVelScale_;
         observations_[4] = cmdYaw * cmdAngVelScale_;
-        std::unique_lock<std::shared_timed_mutex> lk(mutex_);
 
-        observations_.segment(5, numActions_) = robotJointPositions_ * rbtLinPosScale_;
-
-        observations_.segment(17, numActions_) = robotJointVelocities_ * rbtLinVelScale_;
-        lk.unlock();
-
-        observations_.segment(29, 3) = baseAngVel_ * rbtAngVelScale_;
-
-        observations_.segment(32, 3) = eulerAngles_;
+        {
+            std::shared_lock<std::shared_timed_mutex> lk(mutex_);
+            for (int i = 0; i < numActions_; ++i)
+            {
+                int rbtIdx = policyToRbtMap_[i];
+                double q = robotJointPositions_[rbtIdx] * jointDirection_[i] - defaultDofPos_[i];
+                double dq = robotJointVelocities_[rbtIdx] * jointDirection_[i];
+                observations_[5 + i] = q * rbtLinPosScale_;
+                observations_[5 + numActions_ + i] = dq * rbtLinVelScale_;
+            }
+            observations_.segment(5 + 2 * numActions_, numActions_) = rawAction_;
+            observations_.segment(5 + 3 * numActions_, 3) = baseAngVel_ * rbtAngVelScale_;
+            observations_.segment(5 + 3 * numActions_ + 3, 3) = projectedGravity_;
+        }
 
         for (int i = 0; i < numSingleObs_; ++i)
         {
@@ -420,49 +566,51 @@ namespace hightorque_rl_inference
         histObs_.pop_front();
     }
 
-    /**
-     * @brief Run RKNN inference to generate actions
-     *        运行 RKNN 推理以生成动作
-     * 
-     * This function:
-     * 1. Prepares input tensor from observation history (frame stacking)
-     * 2. Converts Eigen matrix to float vector for RKNN
-     * 3. Sets RKNN inputs and runs inference
-     * 4. Retrieves and clamps output actions to safe limits
-     * 5. Releases RKNN output buffers
-     * 
-     * 此函数：
-     * 1. 从观测历史准备输入张量（帧堆叠）
-     * 2. 将 Eigen 矩阵转换为 RKNN 的 float 向量
-     * 3. 设置 RKNN 输入并运行推理
-     * 4. 检索输出动作并裁剪到安全范围
-     * 5. 释放 RKNN 输出缓冲区
-     */
     void HighTorqueRLInference::updateAction()
     {
+#ifdef PLATFORM_ARM
         for (int i = 0; i < frameStack_; ++i)
         {
             obsInput_.block(0, i * numSingleObs_, 1, numSingleObs_) = histObs_[i].transpose();
         }
 
         std::vector<float> inputData(obsInput_.size());
-        for (size_t i = 0; i < obsInput_.size(); ++i)
+        for (Eigen::Index i = 0; i < obsInput_.size(); ++i)
         {
-            inputData[i] = obsInput_(i);
+            inputData[static_cast<size_t>(i)] = static_cast<float>(obsInput_(i));
         }
 
         rknnInputs_[0].buf = inputData.data();
-        rknn_inputs_set(ctx_, ioNum_.n_input, rknnInputs_);
-        rknn_run(ctx_, nullptr);
-        rknn_outputs_get(ctx_, ioNum_.n_output, rknnOutputs_, nullptr);
+        int ret = rknn_inputs_set(ctx_, ioNum_.n_input, rknnInputs_);
+        if (ret != RKNN_SUCC)
+        {
+            ROS_ERROR_THROTTLE(1.0, "rknn_inputs_set failed: ret=%d", ret);
+            return;
+        }
 
-        float* outputData = static_cast<float*>(rknnOutputs_[0].buf);
+        ret = rknn_run(ctx_, nullptr);
+        if (ret != RKNN_SUCC)
+        {
+            ROS_ERROR_THROTTLE(1.0, "rknn_run failed: ret=%d", ret);
+            return;
+        }
+
+        ret = rknn_outputs_get(ctx_, ioNum_.n_output, rknnOutputs_, nullptr);
+        if (ret != RKNN_SUCC)
+        {
+            ROS_ERROR_THROTTLE(1.0, "rknn_outputs_get failed: ret=%d", ret);
+            return;
+        }
+
+        // 一级裁剪：按训练 clip_actions ([-18, 18]) 裁剪原始策略输出，并保留供下一帧观测使用
+        const float* outputData = static_cast<const float*>(rknnOutputs_[0].buf);
         for (int i = 0; i < numActions_; ++i)
         {
-            action_[i] = std::clamp(outputData[i], clipActionsLower_[i], clipActionsUpper_[i]);
+            rawAction_[i] = static_cast<double>(std::clamp(outputData[i], clipActionsLower_[i], clipActionsUpper_[i]));
         }
 
         rknn_outputs_release(ctx_, ioNum_.n_output, rknnOutputs_);
+#endif
     }
 
     void HighTorqueRLInference::quat2euler()
@@ -484,6 +632,20 @@ namespace hightorque_rl_inference
         double yaw = std::atan2(t3, t4);
 
         eulerAngles_ << roll, pitch, yaw;
+    }
+
+    void HighTorqueRLInference::computeProjectedGravity()
+    {
+        Eigen::Quaterniond q = quat_;
+        if (q.squaredNorm() > 1e-12)
+        {
+            q.normalize();
+            projectedGravity_ = q.conjugate() * Eigen::Vector3d(0.0, 0.0, -1.0);
+        }
+        else
+        {
+            projectedGravity_ = Eigen::Vector3d(0.0, 0.0, -1.0);
+        }
     }
 
     void HighTorqueRLInference::robotStateCallback(const sensor_msgs::JointState::ConstPtr& msg)
@@ -516,6 +678,7 @@ namespace hightorque_rl_inference
             return;
         }
 
+        std::unique_lock<std::shared_timed_mutex> lk(mutex_);
         for (int i = 0; i < numActions_; ++i)
         {
             int policyIdx = actualToPolicyMap_[i];
@@ -537,11 +700,13 @@ namespace hightorque_rl_inference
 
     void HighTorqueRLInference::imuCallback(const sensor_msgs::Imu::ConstPtr& msg)
     {
+        std::unique_lock<std::shared_timed_mutex> lk(mutex_);
         quat_.x() = msg->orientation.x;
         quat_.y() = msg->orientation.y;
         quat_.z() = msg->orientation.z;
         quat_.w() = msg->orientation.w;
         quat2euler();
+        computeProjectedGravity();
         baseAngVel_[0] = msg->angular_velocity.x;
         baseAngVel_[1] = msg->angular_velocity.y;
         baseAngVel_[2] = msg->angular_velocity.z;
@@ -553,12 +718,9 @@ namespace hightorque_rl_inference
 
     void HighTorqueRLInference::cmdVelCallback(const geometry_msgs::Twist::ConstPtr& msg)
     {
-        command_[0] = msg->linear.x;
-        command_[1] = msg->linear.y;
-        command_[2] = msg->angular.z;
-        std::clamp(command_[0], -0.55, 0.55);
-        std::clamp(command_[1], -0.3, 0.3);
-        std::clamp(command_[2], -2.0, 2.0);
+        command_[0] = std::clamp(msg->linear.x, cmdVelXMin_, cmdVelXMax_);
+        command_[1] = std::clamp(msg->linear.y, cmdVelYMin_, cmdVelYMax_);
+        command_[2] = std::clamp(msg->angular.z, cmdVelYawMin_, cmdVelYawMax_);
     }
 
     void HighTorqueRLInference::run()
@@ -569,12 +731,6 @@ namespace hightorque_rl_inference
         while (ros::ok() && !quit_)
         {
             ros::spinOnce();
-
-            if (currentState_ != NOT_READY)
-            {
-                updateObservation();
-                updateAction();
-            }
 
             if (gJoyReady.load())
             {
@@ -608,7 +764,9 @@ namespace hightorque_rl_inference
 
                         presetPub_.publish(preset);
                         ros::Duration(reset_duration).sleep();
+                        resetHistory();
                         currentState_ = STANDBY;
+                        ROS_INFO("State transition: NOT_READY -> STANDBY");
                     }
                 }
 
@@ -620,11 +778,14 @@ namespace hightorque_rl_inference
 
                         if (currentState_ == STANDBY)
                         {
+                            step_ = 0.0;
                             currentState_ = RUNNING;
+                            ROS_INFO("State transition: STANDBY -> RUNNING");
                         }
                         else if (currentState_ == RUNNING)
                         {
                             currentState_ = STANDBY;
+                            ROS_INFO("State transition: RUNNING -> STANDBY");
                         }
                     }
                 }
@@ -636,20 +797,28 @@ namespace hightorque_rl_inference
                 continue;
             }
 
+            updateObservation();
+            updateAction();
+
             sensor_msgs::JointState msg;
             msg.header.stamp = ros::Time(0);
+            msg.position.assign(cmdJointSize_, 0.0);
 
-            msg.position.resize(22);
-            // 根据状态决定 action 缩放因子：RUNNING 时用 actionScale_，其他状态用 0.05
-            double scale = (currentState_ == RUNNING) ? actionScale_ : 0.05;
+            // RUNNING 使用训练 action_scale (0.25)，STANDBY 使用保守缩放 standbyActionScale_ (0.05)
+            double scale = (currentState_ == RUNNING) ? actionScale_ : standbyActionScale_;
 
-            for (int i = 0; i < 12; ++i)
+            for (int i = 0; i < numActions_; ++i)
             {
-                msg.position[i] = action_[i] * scale;
-            }
-            for (int i = 12; i < 22; ++i)
-            {
-                msg.position[i] = 0.0;
+                // 二级裁剪：计算目标关节角后施加物理安全限位
+                double targetQ = rawAction_[i] * scale + defaultDofPos_[i];
+                targetQ = std::clamp(targetQ,
+                                     static_cast<double>(clipOutputLower_[i]),
+                                     static_cast<double>(clipOutputUpper_[i]));
+                int rbtIdx = policyToRbtMap_[i];
+                if (rbtIdx >= 0 && rbtIdx < cmdJointSize_)
+                {
+                    msg.position[rbtIdx] = targetQ * jointDirection_[i];
+                }
             }
 
             jointCmdPub_.publish(msg);
@@ -658,4 +827,3 @@ namespace hightorque_rl_inference
     }
 
 } // namespace hightorque_rl_inference
-
