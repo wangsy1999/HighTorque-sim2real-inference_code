@@ -57,7 +57,8 @@ int main(int argc, char** argv)
     ROS_INFO("ROS node initialized");
 
     signal(SIGINT, signalHandler);
-    ROS_INFO("Signal handler registered");
+    signal(SIGTERM, signalHandler);
+    ROS_INFO("Signal handlers registered (SIGINT/SIGTERM)");
 
     g_demo = std::make_shared<hightorque_rl_inference::HighTorqueRLInference>(nh);
     ROS_INFO("HighTorqueRLInference object created");

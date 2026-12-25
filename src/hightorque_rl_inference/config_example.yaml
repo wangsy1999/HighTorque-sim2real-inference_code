@@ -1,9 +1,14 @@
 ########################################   rl parameters   ########################################
 # Aligned with:
 #   - Training: Mini_Pi_RL_Baseline / logs/Pai_ppo/Dec22_17-17-55_v1 (model_10001.pt)
-#   - Hardware: hightorque_rl_control_box / Mini Pi 12-DoF (model_type: "pi", pi_pd_config.yaml)
+#   - Hardware: Mini Pi 12-DoF (supports both standalone direct_sdk and control_box ros_topic)
 
-# 目标机型与发布关节数（发布 /pi_all, /pi_preset）
+# 控制后端模式：
+#   "direct_sdk" : 直接调用 livelybot_serial::robot 驱动电机（无需 hightorque_rl_control_box）
+#   "ros_topic"  : 通过 /sim2real_master_node/rbt_state 与 /pi_all 对接控制箱
+control_mode: "direct_sdk"
+
+# 目标机型与发布关节数（ros_topic 模式下发布 /pi_all, /pi_preset）
 model_type: "pi"
 cmd_joint_size: 12
 
@@ -15,9 +20,12 @@ frame_stack: 15
 # 模型路径（位于 policy/ 目录下）
 policy_name: "pai_ppo_dec22_v1_10001_rk3588.rknn"
 
-# 控制频率 (dt * decimation = 0.001 * 20 = 0.02s -> 50Hz，对齐 PaiCfg)
+# 控制频率：
+#   RL 策略频率 = 1 / (dt * decimation) = 1 / (0.001 * 20) = 50 Hz（对齐 PaiCfg）
+#   PD 电机线程频率 = pd_ctrl_freq = 500 Hz（仅 direct_sdk 模式使用）
 dt: 0.001
 decimation: 20
+pd_ctrl_freq: 500.0
 
 # 步态周期 [s]（对齐 PaiCfg.rewards.cycle_time = 0.6s）
 cycle_time: 0.6
@@ -59,17 +67,18 @@ clip_output_upper: [ 1.00,  0.45,  0.65,  1.30,  0.75,  0.40,
 action_scale: 0.25
 standby_action_scale: 0.0
 
-# 机器人空间映射与默认角（底层 LowlevelControllerNode 已按 pi_pd_config.yaml 应用了
-# urdf_offset [-0.25, 0, 0, 0.65, -0.40, 0]、direction 和 map_index，
-# 因此 /sim2real_master_node/rbt_state 与 /pi_all 顺序和零位已直接对齐 Isaac Gym URDF）
+# 机器人空间映射与默认角（顺序 L_0..5, R_0..5，零位对应 URDF 屈膝零位）
 default_dof_pos: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
                   0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 policy_to_rbt_map: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
 joint_direction: [1, 1, 1, 1, 1, 1,
                   1, 1, 1, 1, 1, 1]
 
-# 底层电机空间参考参数（对齐 control_box/install/share/sim2real/config/pi_config/pi_pd_config.yaml）
-# 注意：外部 develop 模式下底层 PD 由机器人上的 pi_pd_config.yaml 生效，此处 kp/kd 同步记录训练增益并供监控页与 CSV 展示
+# 电机 PD 与物理映射参数（对齐 Mini Pi 12-DoF 硬件与 pi_pd_config.yaml）：
+# - direct_sdk 模式下：由本节点直接下发给电机，并完成 mtr <-> rbt 变换
+#     q_rbt[i]        = q_mtr[map_index[i]] * motor_direction[i] - urdf_dof_pos_offset[i]
+#     q_mtr_cmd[mIdx] = (q_rbt_cmd[i] + urdf_dof_pos_offset[i]) * motor_direction[i]
+# - ros_topic 模式下：底层 PD 由机器人上的 pi_pd_config.yaml 生效，此处同步供监控页与 CSV 展示
 kp: [60, 48, 36, 60, 48, 24,
      60, 48, 36, 60, 48, 24]
 kd: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
@@ -79,6 +88,16 @@ motor_direction: [1,  1, -1, -1,  1,  1,
 map_index: [5, 4, 3, 2, 1, 0, 11, 10, 9, 8, 7, 6]
 urdf_dof_pos_offset: [-0.25, 0.00, 0.00, 0.65, -0.40, 0.00,
                       -0.25, 0.00, 0.00, 0.65, -0.40, 0.00]
+
+# direct_sdk 模式安全保护与遥测选项
+max_reset_speed: 0.50         # 复位插值峰值角速度上限 [rad/s]
+protect_kd: 1.0               # 卸力/急停/倾角保护时的阻尼 kd（kp=0）
+tilt_protect_enable: true     # 姿态倾角超限时自动卸力退回空跑保护
+max_tilt_rad: 0.90            # 最大允许倾角 [rad] (~51.5 deg)
+fault_protect_enable: false   # 电机上报 fault 时是否自动卸力（首次调试可先 false 观察日志）
+joy_vel_enable: true          # 独立模式下支持手柄摇杆直接给速度（外部 /cmd_vel 活跃时自动优先外部）
+publish_rbt_state: true       # direct_sdk 模式下发布实测状态到 rbt_state_topic，供网页监控无缝订阅
+rbt_state_topic: "/sim2real_master_node/rbt_state"
 
 # 空跑与关节监控遥测配置（参考 g1_deploy：默认启动即空跑，不发送执行器指令）
 dry_run: true

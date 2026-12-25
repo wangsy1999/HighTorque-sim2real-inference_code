@@ -9,6 +9,7 @@
 #include <deque>
 #include <geometry_msgs/Twist.h>
 #include <memory>
+#include <mutex>
 #include <ros/ros.h>
 #include <sensor_msgs/Imu.h>
 #include <sensor_msgs/JointState.h>
@@ -16,10 +17,21 @@
 #include <shared_mutex>
 #include <std_msgs/String.h>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifdef PLATFORM_ARM
 #include "rknn_api.h"
+#endif
+
+#ifdef USE_LIVELYBOT_SDK
+#if __has_include("hardware/robot.h")
+#include "hardware/robot.h"
+#elif __has_include("livelybot_serial/hardware/robot.h")
+#include "livelybot_serial/hardware/robot.h"
+#else
+#include "robot.h"
+#endif
 #endif
 
 namespace hightorque_rl_inference
@@ -33,7 +45,7 @@ namespace hightorque_rl_inference
 
             bool init();
             void run();
-            void stop() { quit_.store(true); }
+            void stop();
 
         private:
             enum State
@@ -42,6 +54,13 @@ namespace hightorque_rl_inference
                 RESETTING,
                 STANDBY,
                 RUNNING
+            };
+
+            enum DirectMotorMode
+            {
+                DIRECT_RELAXED = 0, // 仅读取电机状态，不下发力矩（空跑 / NOT_READY）
+                DIRECT_ACTIVE = 1,  // 执行位置 PD 控制（RESETTING / STANDBY / RUNNING 且已使能实机输出）
+                DIRECT_DAMPING = 2  // 保护阻尼模式（kp=0, kd=protect_kd），用于急停/倾角保护/安全退出
             };
 
             static const char* stateToString(State state);
@@ -58,6 +77,13 @@ namespace hightorque_rl_inference
             void shutdownActuatorPublishers();
             void publishJointCommand(const sensor_msgs::JointState& msg);
             void publishPresetCommand(const sensor_msgs::JointState& msg);
+
+            // direct_sdk 模式（直连 livelybot_serial::robot，无需 hightorque_rl_control_box）
+            bool initDirectSdk();
+            void pdControlLoop();
+            void sendProtectDamping();
+            void publishDirectRobotState();
+            void setDirectMotorTarget(const std::vector<double>& rbtTargets);
 
             bool isSensorDataFresh(std::string& reason);
             void enableRealOutput();
@@ -77,10 +103,13 @@ namespace hightorque_rl_inference
 
             std::shared_ptr<ros::NodeHandle> nh_;
 
-            // 真实执行器发布者：空跑模式下不创建，显式使能接管后才初始化
+            // 真实执行器发布者（ros_topic 模式）：空跑模式下不创建，显式使能接管后才初始化
             ros::Publisher jointCmdPub_;
             ros::Publisher presetPub_;
             bool actuatorPublishersInitialized_{false};
+
+            // direct_sdk 模式下发布机器人实测状态（默认 /sim2real_master_node/rbt_state，无缝兼容网页监控）
+            ros::Publisher rbtStatePub_;
 
             // 只读监控遥测发布器（独立话题，永不向执行器发布指令）
             MonitorPublisher monitorPub_;
@@ -92,18 +121,24 @@ namespace hightorque_rl_inference
             ros::Subscriber joySub_;
             ros::Subscriber controlCmdSub_;
 
+            // 控制后端模式："direct_sdk"（无需 control_box）或 "ros_topic"（对接 sim2real_master_node）
+            std::string controlMode_;
             std::string modelType_;
             std::string policyPath_;
             std::string monitorTopicPrefix_;
+            std::string rbtStateTopic_;
             std::vector<std::string> jointNames_;
             int numActions_;
             int cmdJointSize_;
             int numSingleObs_;
             int frameStack_;
             double rlCtrlFreq_;
+            double pdCtrlFreq_;
             double cycleTime_;
             double clipObs_;
             double resetDuration_;
+            double effectiveResetDuration_;
+            double maxResetSpeed_;
             double startupTimeout_;
             double stateTimeout_;
 
@@ -113,6 +148,16 @@ namespace hightorque_rl_inference
             bool autoDryRun_{false};
             bool enableKeyboard_{true};
             bool outputEnabled_{false};
+
+            // direct_sdk 专属 PD 与安全保护配置
+            std::vector<double> kp_;
+            std::vector<double> kd_;
+            double protectKd_{1.0};
+            bool tiltProtectEnable_{true};
+            double maxTiltRad_{0.90};
+            bool faultProtectEnable_{false};
+            bool joyVelEnable_{true};
+            bool publishRbtState_{true};
 
             double cmdLinVelScale_;
             double cmdAngVelScale_;
@@ -137,14 +182,23 @@ namespace hightorque_rl_inference
             std::vector<float> clipOutputLower_;
             std::vector<float> clipOutputUpper_;
 
-            // Robot关节数据（机器人坐标系下位置/速度，来自 /sim2real_master_node/rbt_state）
+            // Robot关节数据（机器人坐标系下位置/速度/力矩，顺序为 L_0..5, R_0..5）
             Eigen::VectorXd robotJointPositions_;
             Eigen::VectorXd robotJointVelocities_;
+            Eigen::VectorXd robotJointEfforts_;
 
-            // Motor关节数据（电机坐标系下位置/速度，来自 /sim2real_master_node/mtr_state）
+            // Motor关节数据（电机坐标系下位置/速度）
             Eigen::VectorXd motorJointPositions_;
             Eigen::VectorXd motorJointVelocities_;
             std::shared_timed_mutex mutex_; // 传感器数据互斥锁
+
+            // direct_sdk PD 线程共享目标与保护标志
+            Eigen::VectorXd directTargetRbtPos_;
+            std::mutex targetMutex_;
+            std::atomic<DirectMotorMode> directMotorMode_{DIRECT_RELAXED};
+            std::atomic<bool> safetyTripped_{false};
+            ros::Time dampingUntil_;
+            std::mutex dampingMutex_;
 
             Eigen::Quaterniond quat_;
             Eigen::Vector3d eulerAngles_;
@@ -152,6 +206,7 @@ namespace hightorque_rl_inference
             Eigen::Vector3d baseAngVel_;
 
             Eigen::Vector3d command_;
+            ros::Time lastCmdVelTime_;
 
             Eigen::VectorXd observations_;
             std::deque<Eigen::VectorXd> histObs_;
@@ -160,13 +215,17 @@ namespace hightorque_rl_inference
             // rawAction_ 保存未乘 actionScale_ 的策略原始输出（供下一帧 obs[29:41] 使用）
             Eigen::VectorXd rawAction_;
 
-            // 策略默认关节角（训练 default_joint_angles，Mini Pi 为全 0，因底层 pi_pd_config 已含 urdf_offset）
+            // 策略默认关节角（训练 default_joint_angles，Mini Pi 为全 0）
             std::vector<double> defaultDofPos_;
-            // 策略顺序到 rbt_state / /pi_all 顺序的映射与方向（Mini Pi 下默认为 0..11 与全 +1）
+            // 策略顺序到机器人关节序的映射与方向（Mini Pi 下默认为 0..11 与全 +1）
             std::vector<int> policyToRbtMap_;
             std::vector<int> jointDirection_;
 
-            // 参考底层 pi_pd_config.yaml 的电机空间参数（用于 mtr_state 映射）
+            // 机器人关节序到物理电机空间的映射、方向与 URDF 偏置（对齐 pi_pd_config.yaml）
+            // 变换公式（与 libsim2real mtr2rbt_map / rbt2mtr_map 完全一致）：
+            //   q_rbt[i]        = q_mtr[map_index[i]] * motor_direction[i] - urdf_offset[i]
+            //   dq_rbt[i]       = dq_mtr[map_index[i]] * motor_direction[i]
+            //   q_mtr_cmd[mIdx] = (q_rbt_cmd[i] + urdf_offset[i]) * motor_direction[i]
             std::vector<double> urdfOffset_;
             std::vector<int> motorDirection_;
             std::vector<int> actualToPolicyMap_;
@@ -187,6 +246,9 @@ namespace hightorque_rl_inference
             int joyBtnLb_{4};
             int joyBtnRb_{5};
             int joyBtnBack_{6};
+            int joyVelXAxis_{1};
+            int joyVelYAxis_{0};
+            int joyVelYawAxis_{3};
 
             // 手柄与控制命令缓冲
             bool joyReady_{false};
@@ -205,6 +267,11 @@ namespace hightorque_rl_inference
             rknn_input_output_num ioNum_{};
             rknn_input rknnInputs_[1]{};
             rknn_output rknnOutputs_[1]{};
+#endif
+
+#ifdef USE_LIVELYBOT_SDK
+            std::shared_ptr<livelybot_serial::robot> rb_;
+            std::thread pdThread_;
 #endif
 
             State currentState_{NOT_READY};

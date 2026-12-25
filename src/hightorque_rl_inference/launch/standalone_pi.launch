@@ -1,0 +1,65 @@
+<?xml version="1.0"?>
+<launch>
+  <!-- =========================================================================
+       Mini Pi 12-DoF 独立启动文件（无需 hightorque_rl_control_box / sim2real_master）
+       仅依赖开源底层驱动：livelybot_serial + yesense_imu + joy
+       保留完整的空跑隔离（dry_run）、键盘控制与网页关节监控遥测。
+       ========================================================================= -->
+
+  <arg name="start_imu" default="true"/>
+  <arg name="start_joy" default="true"/>
+  <arg name="imu_port" default="/dev/ttyS7"/>
+  <arg name="imu_baudrate" default="460800"/>
+  <arg name="joy_dev" default="/dev/input/js0"/>
+
+  <!-- 如主板接线不是 lubancat（例如 motor4/6 髋俯仰与偏航对调），请核对参数文件中的电机 id -->
+  <arg name="robot_param_file" default="$(find hightorque_rl_inference)/config/12dof_STM32H730_pi_lubancat_params.yaml"/>
+  <arg name="config_file" default="$(find hightorque_rl_inference)/config_example.yaml"/>
+
+  <!-- 空跑与安全参数（默认以空跑模式启动：仅读取电机反馈，不驱动电机，按 9 或 LT+RT+RB 才使能实机输出） -->
+  <arg name="model_type" default="pi"/>
+  <arg name="dry_run" default="true"/>
+  <arg name="allow_real_output" default="true"/>
+  <arg name="auto_dry_run" default="false"/>
+  <arg name="reset_duration" default="3.0"/>
+  <arg name="enable_keyboard" default="true"/>
+  <arg name="monitor_topic_prefix" default="/hightorque_rl/monitor"/>
+
+  <!-- 加载 livelybot_serial::robot 所需的 CAN 板与 12 路电机参数 -->
+  <rosparam file="$(arg robot_param_file)" command="load"/>
+
+  <!-- 启动 Yesense IMU 驱动节点（发布 /imu/data） -->
+  <group if="$(arg start_imu)">
+    <node pkg="yesense_imu" type="yesense_imu_node" name="yesense_imu_node"
+          output="screen" respawn="true" respawn_delay="3">
+      <param name="yesense_port" type="string" value="$(arg imu_port)"/>
+      <param name="yesense_baudrate" type="int" value="$(arg imu_baudrate)"/>
+    </node>
+  </group>
+
+  <!-- 启动手柄驱动节点（发布 /joy） -->
+  <group if="$(arg start_joy)">
+    <node pkg="joy" type="joy_node" name="joy_node" output="screen">
+      <param name="dev" value="$(arg joy_dev)"/>
+      <param name="deadzone" value="1e-3"/>
+      <param name="autorepeat_rate" value="0"/>
+      <param name="coalesce_interval" value="0.05"/>
+    </node>
+  </group>
+
+  <!-- 启动独立直驱 RL 推理节点（direct_sdk 模式） -->
+  <node name="hightorque_rl_inference_node"
+        pkg="hightorque_rl_inference"
+        type="hightorque_rl_inference_node"
+        output="screen">
+    <param name="control_mode" value="direct_sdk"/>
+    <param name="config_file" value="$(arg config_file)"/>
+    <param name="model_type" value="$(arg model_type)"/>
+    <param name="dry_run" value="$(arg dry_run)"/>
+    <param name="allow_real_output" value="$(arg allow_real_output)"/>
+    <param name="auto_dry_run" value="$(arg auto_dry_run)"/>
+    <param name="reset_duration" value="$(arg reset_duration)"/>
+    <param name="enable_keyboard" value="$(arg enable_keyboard)"/>
+    <param name="monitor_topic_prefix" value="$(arg monitor_topic_prefix)"/>
+  </node>
+</launch>
