@@ -17,7 +17,6 @@
   <arg name="config_file" default="$(find hightorque_rl_inference)/config_example.yaml"/>
 
   <!-- 空跑与安全参数（默认以空跑模式启动：仅读取电机反馈，不驱动电机，按 9 或 LT+RT+RB 才使能实机输出） -->
-  <arg name="model_type" default="pi"/>
   <arg name="dry_run" default="true"/>
   <arg name="allow_real_output" default="true"/>
   <arg name="auto_dry_run" default="false"/>
@@ -47,14 +46,12 @@
     </node>
   </group>
 
-  <!-- 启动独立直驱 RL 推理节点（direct_sdk 模式） -->
+  <!-- 启动独立直驱 RL 推理节点 -->
   <node name="hightorque_rl_inference_node"
         pkg="hightorque_rl_inference"
         type="hightorque_rl_inference_node"
         output="screen">
-    <param name="control_mode" value="direct_sdk"/>
     <param name="config_file" value="$(arg config_file)"/>
-    <param name="model_type" value="$(arg model_type)"/>
     <param name="dry_run" value="$(arg dry_run)"/>
     <param name="allow_real_output" value="$(arg allow_real_output)"/>
     <param name="auto_dry_run" value="$(arg auto_dry_run)"/>

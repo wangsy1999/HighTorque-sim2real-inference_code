@@ -114,7 +114,7 @@ class DryRunAndTargetPrecedenceTests(unittest.TestCase):
                 kd=[1.0] * 12,
             )
             try:
-                # Dry-run: enable=0, dry_run_target published, no /pi_all command
+                # Dry-run: enable=0, dry_run_target published, no real target
                 monitor.on_enable(make_joint_state([0.0] * 12, velocities=[0.3, 0.0, 0.1], frame_id="RUNNING"))
                 monitor.on_dry_target(make_joint_state([0.4] * 12, frame_id="RUNNING"))
                 monitor.on_imu(make_ros_imu())
@@ -134,11 +134,10 @@ class DryRunAndTargetPrecedenceTests(unittest.TestCase):
                 self.assertEqual(snap["joints"][5]["kp"], 20.0)
                 self.assertEqual(snap["joints"][5]["kd"], 1.0)
 
-                # Switch to real output: enable=1, real target + /pi_all published -> dry_run must be False
+                # Switch to real output: enable=1, real target published -> dry_run must be False, active True
                 monitor.next_capture = 0.0
                 monitor.on_enable(make_joint_state([1.0] * 12, velocities=[0.0, 0.0, 0.0], frame_id="STANDBY"))
                 monitor.on_target(make_joint_state([-0.2] * 12, frame_id="STANDBY"))
-                monitor.on_command(make_joint_state([-0.2] * 12))
                 monitor.on_state(make_joint_state([0.0] * 12, velocities=[0.0] * 12, efforts=[1.25] * 12))
                 with monitor.lock:
                     snap = monitor.snapshot_locked()

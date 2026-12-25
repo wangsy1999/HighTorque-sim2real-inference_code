@@ -1,16 +1,7 @@
 ########################################   rl parameters   ########################################
 # Aligned with:
 #   - Training: Mini_Pi_RL_Baseline / logs/Pai_ppo/Dec22_17-17-55_v1 (model_10001.pt)
-#   - Hardware: Mini Pi 12-DoF (supports both standalone direct_sdk and control_box ros_topic)
-
-# 控制后端模式：
-#   "direct_sdk" : 直接调用 livelybot_serial::robot 驱动电机（无需 hightorque_rl_control_box）
-#   "ros_topic"  : 通过 /sim2real_master_node/rbt_state 与 /pi_all 对接控制箱
-control_mode: "direct_sdk"
-
-# 目标机型与发布关节数（ros_topic 模式下发布 /pi_all, /pi_preset）
-model_type: "pi"
-cmd_joint_size: 12
+#   - Hardware: Mini Pi 12-DoF (direct livelybot_serial::robot motor control)
 
 # 基本参数 (47 x 15 = 705)
 num_actions: 12
@@ -22,7 +13,7 @@ policy_name: "pai_ppo_dec22_v1_10001_rk3588.rknn"
 
 # 控制频率：
 #   RL 策略频率 = 1 / (dt * decimation) = 1 / (0.001 * 20) = 50 Hz（对齐 PaiCfg）
-#   PD 电机线程频率 = pd_ctrl_freq = 500 Hz（仅 direct_sdk 模式使用）
+#   PD 电机线程频率 = pd_ctrl_freq = 500 Hz
 dt: 0.001
 decimation: 20
 pd_ctrl_freq: 500.0
@@ -75,10 +66,9 @@ joint_direction: [1, 1, 1, 1, 1, 1,
                   1, 1, 1, 1, 1, 1]
 
 # 电机 PD 与物理映射参数（对齐 Mini Pi 12-DoF 硬件与 pi_pd_config.yaml）：
-# - direct_sdk 模式下：由本节点直接下发给电机，并完成 mtr <-> rbt 变换
-#     q_rbt[i]        = q_mtr[map_index[i]] * motor_direction[i] - urdf_dof_pos_offset[i]
-#     q_mtr_cmd[mIdx] = (q_rbt_cmd[i] + urdf_dof_pos_offset[i]) * motor_direction[i]
-# - ros_topic 模式下：底层 PD 由机器人上的 pi_pd_config.yaml 生效，此处同步供监控页与 CSV 展示
+# 由本节点直接下发给电机，并完成 mtr <-> rbt 变换（同时供监控页与 CSV 展示）
+#   q_rbt[i]        = q_mtr[map_index[i]] * motor_direction[i] - urdf_dof_pos_offset[i]
+#   q_mtr_cmd[mIdx] = (q_rbt_cmd[i] + urdf_dof_pos_offset[i]) * motor_direction[i]
 kp: [60, 48, 36, 60, 48, 24,
      60, 48, 36, 60, 48, 24]
 kd: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
@@ -89,14 +79,14 @@ map_index: [5, 4, 3, 2, 1, 0, 11, 10, 9, 8, 7, 6]
 urdf_dof_pos_offset: [-0.25, 0.00, 0.00, 0.65, -0.40, 0.00,
                       -0.25, 0.00, 0.00, 0.65, -0.40, 0.00]
 
-# direct_sdk 模式安全保护与遥测选项
+# 安全保护与遥测选项
 max_reset_speed: 0.50         # 复位插值峰值角速度上限 [rad/s]
 protect_kd: 1.0               # 卸力/急停/倾角保护时的阻尼 kd（kp=0）
 tilt_protect_enable: true     # 姿态倾角超限时自动卸力退回空跑保护
 max_tilt_rad: 0.90            # 最大允许倾角 [rad] (~51.5 deg)
 fault_protect_enable: false   # 电机上报 fault 时是否自动卸力（首次调试可先 false 观察日志）
-joy_vel_enable: true          # 独立模式下支持手柄摇杆直接给速度（外部 /cmd_vel 活跃时自动优先外部）
-publish_rbt_state: true       # direct_sdk 模式下发布实测状态到 rbt_state_topic，供网页监控无缝订阅
+joy_vel_enable: true          # 支持手柄摇杆直接给速度（外部 /cmd_vel 活跃时自动优先外部）
+publish_rbt_state: true       # 发布实测状态到 rbt_state_topic，供网页监控无缝订阅
 rbt_state_topic: "/sim2real_master_node/rbt_state"
 
 # 空跑与关节监控遥测配置（参考 g1_deploy：默认启动即空跑，不发送执行器指令）

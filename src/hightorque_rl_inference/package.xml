@@ -25,8 +25,8 @@
   <depend>sensor_msgs</depend>
   <depend>geometry_msgs</depend>
   <depend>roslib</depend>
-  <!-- Optional direct SDK dependency (for running without hightorque_rl_control_box) -->
-  <!-- <depend>livelybot_serial</depend> -->
+  <!-- Direct motor SDK dependency (livelybot_serial) -->
+  <depend>livelybot_serial</depend>
   
   <depend>eigen</depend>
   <depend>yaml-cpp</depend>

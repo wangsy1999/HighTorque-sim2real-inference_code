@@ -24,14 +24,12 @@
 #include "rknn_api.h"
 #endif
 
-#ifdef USE_LIVELYBOT_SDK
 #if __has_include("hardware/robot.h")
 #include "hardware/robot.h"
 #elif __has_include("livelybot_serial/hardware/robot.h")
 #include "livelybot_serial/hardware/robot.h"
 #else
 #include "robot.h"
-#endif
 #endif
 
 namespace hightorque_rl_inference
@@ -73,12 +71,7 @@ namespace hightorque_rl_inference
             void quat2euler();
             void computeProjectedGravity();
 
-            void initActuatorPublishers();
-            void shutdownActuatorPublishers();
-            void publishJointCommand(const sensor_msgs::JointState& msg);
-            void publishPresetCommand(const sensor_msgs::JointState& msg);
-
-            // direct_sdk 模式（直连 livelybot_serial::robot，无需 hightorque_rl_control_box）
+            // 直连 livelybot_serial::robot 的底层电机读写与 500 Hz PD 控制
             bool initDirectSdk();
             void pdControlLoop();
             void sendProtectDamping();
@@ -94,8 +87,6 @@ namespace hightorque_rl_inference
             void handleControlCommand(const std::string& cmd);
             void handleJoyInput(ros::Time& lastTrigger);
 
-            void robotStateCallback(const sensor_msgs::JointState::ConstPtr& msg);
-            void motorStateCallback(const sensor_msgs::JointState::ConstPtr& msg);
             void imuCallback(const sensor_msgs::Imu::ConstPtr& msg);
             void cmdVelCallback(const geometry_msgs::Twist::ConstPtr& msg);
             void joyCallback(const sensor_msgs::Joy::ConstPtr& msg);
@@ -103,33 +94,22 @@ namespace hightorque_rl_inference
 
             std::shared_ptr<ros::NodeHandle> nh_;
 
-            // 真实执行器发布者（ros_topic 模式）：空跑模式下不创建，显式使能接管后才初始化
-            ros::Publisher jointCmdPub_;
-            ros::Publisher presetPub_;
-            bool actuatorPublishersInitialized_{false};
-
-            // direct_sdk 模式下发布机器人实测状态（默认 /sim2real_master_node/rbt_state，无缝兼容网页监控）
+            // 发布机器人实测状态（默认 /sim2real_master_node/rbt_state，供只读网页监控订阅）
             ros::Publisher rbtStatePub_;
 
             // 只读监控遥测发布器（独立话题，永不向执行器发布指令）
             MonitorPublisher monitorPub_;
 
-            ros::Subscriber robotStateSub_;
-            ros::Subscriber motorStateSub_;
             ros::Subscriber imuSub_;
             ros::Subscriber cmdVelSub_;
             ros::Subscriber joySub_;
             ros::Subscriber controlCmdSub_;
 
-            // 控制后端模式："direct_sdk"（无需 control_box）或 "ros_topic"（对接 sim2real_master_node）
-            std::string controlMode_;
-            std::string modelType_;
             std::string policyPath_;
             std::string monitorTopicPrefix_;
             std::string rbtStateTopic_;
             std::vector<std::string> jointNames_;
             int numActions_;
-            int cmdJointSize_;
             int numSingleObs_;
             int frameStack_;
             double rlCtrlFreq_;
@@ -149,7 +129,7 @@ namespace hightorque_rl_inference
             bool enableKeyboard_{true};
             bool outputEnabled_{false};
 
-            // direct_sdk 专属 PD 与安全保护配置
+            // PD 与安全保护配置
             std::vector<double> kp_;
             std::vector<double> kd_;
             double protectKd_{1.0};
@@ -192,7 +172,7 @@ namespace hightorque_rl_inference
             Eigen::VectorXd motorJointVelocities_;
             std::shared_timed_mutex mutex_; // 传感器数据互斥锁
 
-            // direct_sdk PD 线程共享目标与保护标志
+            // PD 线程共享目标与保护标志
             Eigen::VectorXd directTargetRbtPos_;
             std::mutex targetMutex_;
             std::atomic<DirectMotorMode> directMotorMode_{DIRECT_RELAXED};
@@ -269,10 +249,8 @@ namespace hightorque_rl_inference
             rknn_output rknnOutputs_[1]{};
 #endif
 
-#ifdef USE_LIVELYBOT_SDK
             std::shared_ptr<livelybot_serial::robot> rb_;
             std::thread pdThread_;
-#endif
 
             State currentState_{NOT_READY};
     };

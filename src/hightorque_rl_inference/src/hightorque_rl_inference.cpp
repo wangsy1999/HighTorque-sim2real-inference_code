@@ -5,21 +5,16 @@
  *
  * Aligned with Mini_Pi_RL_Baseline (Pai_ppo / Dec22_17-17-55_v1) and Mini Pi 12-DoF.
  *
- * Supports two control backends via config `control_mode`:
- * 1. "direct_sdk" (Standalone, NO hightorque_rl_control_box required):
- *    - Directly interfaces with the 12 motors through livelybot_serial::robot in a
- *      dedicated 500 Hz PD thread (applying map_index, motor_direction, urdf_offset, kp/kd).
- *    - In DRY-RUN mode (default on startup), motors stay completely relaxed (only reading
- *      feedback), while live robot joint states are published to `rbt_state_topic`
- *      ("/sim2real_master_node/rbt_state") so the read-only web joint monitor works
- *      identically without hightorque_rl_control_box.
- *    - Real motor output is only energized after explicit handover ('9' / LT+RT+RB /
- *      control_cmd "enable") AND a fresh smoothstep reset ('P' / LT+RT+START / "reset").
- *    - Disarming, tilt/fault protection, or SIGINT/SIGTERM immediately applies damping
- *      protection (kp=0, kd=protect_kd) before relaxing/stopping motors.
- * 2. "ros_topic" (Control-Box compatible):
- *    - Subscribes to /sim2real_master_node/rbt_state and publishes /<model_type>_all
- *      and /<model_type>_preset once real output is enabled.
+ * Direct SDK standalone architecture (via livelybot_serial::robot, NO hightorque_rl_control_box):
+ * - Directly interfaces with the 12 motors through livelybot_serial::robot in a
+ *   dedicated 500 Hz PD thread (applying map_index, motor_direction, urdf_offset, kp/kd).
+ * - In DRY-RUN mode (default on startup), motors stay completely relaxed (only reading
+ *   feedback), while live robot joint states are published to `rbt_state_topic`
+ *   ("/sim2real_master_node/rbt_state") for the read-only web joint monitor.
+ * - Real motor output is only energized after explicit handover ('9' / LT+RT+RB /
+ *   control_cmd "enable") AND a fresh smoothstep reset ('P' / LT+RT+START / "reset").
+ * - Disarming, tilt/fault protection, or SIGINT/SIGTERM immediately applies damping
+ *   protection (kp=0, kd=protect_kd) before relaxing/stopping motors.
  *
  * Observation vector (47-dim single frame x 15 frame stack = 705-dim):
  * - [0-1]  : Gait phase [sin(2*pi*phase), cos(2*pi*phase)], cycle_time = 0.6 s
@@ -145,14 +140,7 @@ namespace hightorque_rl_inference
         ROS_INFO("=== Loading configuration from YAML ===");
 
         // 默认值对齐 Mini_Pi_RL_Baseline (Pai_ppo / Dec22_17-17-55_v1) 与 Mini Pi (12-DoF)
-#ifdef USE_LIVELYBOT_SDK
-        controlMode_ = "direct_sdk";
-#else
-        controlMode_ = "ros_topic";
-#endif
-        modelType_ = "pi";
         numActions_ = 12;
-        cmdJointSize_ = 12;
         numSingleObs_ = 47;
         frameStack_ = 15;
         rlCtrlFreq_ = 50.0;
@@ -209,7 +197,7 @@ namespace hightorque_rl_inference
         policyToRbtMap_ = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
         jointDirection_.assign(numActions_, 1);
 
-        // 对齐 pi_pd_config.yaml（在 direct_sdk 模式下用于电机 <-> 机器人关节转换）
+        // 对齐 pi_pd_config.yaml（用于电机 <-> 机器人关节转换）
         motorDirection_ = {1, 1, -1, -1, 1, 1, -1, 1, -1, 1, -1, 1};
         actualToPolicyMap_ = {5, 4, 3, 2, 1, 0, 11, 10, 9, 8, 7, 6};
         urdfOffset_ = {-0.25, 0.00, 0.00, 0.65, -0.40, 0.00,
@@ -227,17 +215,7 @@ namespace hightorque_rl_inference
         {
             YAML::Node config = YAML::LoadFile(configFile);
 
-            if (config["control_mode"])
-            {
-                controlMode_ = config["control_mode"].as<std::string>();
-            }
-            if (config["model_type"])
-            {
-                modelType_ = config["model_type"].as<std::string>();
-            }
-
             numActions_ = config["num_actions"].as<int>(numActions_);
-            cmdJointSize_ = config["cmd_joint_size"].as<int>(numActions_);
             numSingleObs_ = config["num_single_obs"].as<int>(numSingleObs_);
             frameStack_ = config["frame_stack"].as<int>(frameStack_);
             clipObs_ = config["clip_obs"].as<double>(clipObs_);
@@ -365,13 +343,10 @@ namespace hightorque_rl_inference
         }
 
         // 允许 launch / ROS 参数服务器显式覆盖（仅在参数存在时覆盖，不再误覆盖 YAML 配置）
-        nh_->getParam("control_mode", controlMode_);
-        nh_->getParam("model_type", modelType_);
         nh_->getParam("urdf_dof_pos_offset", urdfOffset_);
         nh_->getParam("motor_direction", motorDirection_);
         nh_->getParam("actual_to_policy_map", actualToPolicyMap_);
         nh_->getParam("cycle_time", cycleTime_);
-        nh_->getParam("cmd_joint_size", cmdJointSize_);
         nh_->getParam("reset_duration", resetDuration_);
         nh_->getParam("startup_timeout", startupTimeout_);
         nh_->getParam("state_timeout", stateTimeout_);
@@ -380,6 +355,7 @@ namespace hightorque_rl_inference
         nh_->getParam("auto_dry_run", autoDryRun_);
         nh_->getParam("enable_keyboard", enableKeyboard_);
         nh_->getParam("monitor_topic_prefix", monitorTopicPrefix_);
+        nh_->getParam("rbt_state_topic", rbtStateTopic_);
 
         if (!allowRealOutput_)
         {
@@ -418,10 +394,6 @@ namespace hightorque_rl_inference
         if (stateTimeout_ <= 0.05)
         {
             stateTimeout_ = 0.5;
-        }
-        if (cmdJointSize_ < numActions_)
-        {
-            cmdJointSize_ = numActions_;
         }
 
         std::vector<int> identityMap(numActions_);
@@ -468,8 +440,7 @@ namespace hightorque_rl_inference
         }
 
         ROS_INFO("Inference configuration summary:");
-        ROS_INFO("  control_mode: %s", controlMode_.c_str());
-        ROS_INFO("  model_type: %s (cmd_joint_size: %d)", modelType_.c_str(), cmdJointSize_);
+        ROS_INFO("  backend: direct_sdk (livelybot_serial)");
         ROS_INFO("  num_actions: %d, num_single_obs: %d, frame_stack: %d (total obs: %d)",
                  numActions_, numSingleObs_, frameStack_, numSingleObs_ * frameStack_);
         ROS_INFO("  rl_ctrl_freq: %.1f Hz, pd_ctrl_freq: %.1f Hz, cycle_time: %.3f s, reset_duration: %.2f s",
@@ -483,7 +454,7 @@ namespace hightorque_rl_inference
                  outputEnabled_ ? "REAL_OUTPUT" : "DRY_RUN (output OFF)",
                  allowRealOutput_ ? "true" : "false",
                  autoDryRun_ ? "true" : "false");
-        ROS_INFO("  safety(direct_sdk): max_reset_speed=%.2f rad/s, tilt_protect=%s(%.2f rad), protect_kd=%.2f",
+        ROS_INFO("  safety: max_reset_speed=%.2f rad/s, tilt_protect=%s(%.2f rad), protect_kd=%.2f",
                  maxResetSpeed_, tiltProtectEnable_ ? "ON" : "OFF", maxTiltRad_, protectKd_);
         ROS_INFO("  monitor_topic_prefix: %s", monitorTopicPrefix_.c_str());
         ROS_INFO("  policy_path: %s", policyPath_.c_str());
@@ -530,8 +501,7 @@ namespace hightorque_rl_inference
 
     void HighTorqueRLInference::stop()
     {
-#ifdef USE_LIVELYBOT_SDK
-        if (controlMode_ == "direct_sdk" && pdThread_.joinable())
+        if (pdThread_.joinable())
         {
             DirectMotorMode mode = directMotorMode_.load();
             if (mode == DIRECT_ACTIVE || mode == DIRECT_DAMPING)
@@ -554,7 +524,6 @@ namespace hightorque_rl_inference
             }
             return;
         }
-#endif
         quit_.store(true);
     }
 
@@ -570,66 +539,8 @@ namespace hightorque_rl_inference
         obsInput_.setZero();
     }
 
-    void HighTorqueRLInference::initActuatorPublishers()
-    {
-        if (controlMode_ == "direct_sdk")
-        {
-            return;
-        }
-        if (actuatorPublishersInitialized_ || !allowRealOutput_)
-        {
-            return;
-        }
-        std::string topicName = "/" + modelType_ + "_all";
-        std::string presetTopic = "/" + modelType_ + "_preset";
-        jointCmdPub_ = nh_->advertise<sensor_msgs::JointState>(topicName, 1000);
-        presetPub_ = nh_->advertise<sensor_msgs::JointState>(presetTopic, 10);
-        actuatorPublishersInitialized_ = true;
-        ROS_INFO("Actuator publishers advertised: %s, %s", topicName.c_str(), presetTopic.c_str());
-    }
-
-    void HighTorqueRLInference::shutdownActuatorPublishers()
-    {
-        if (!actuatorPublishersInitialized_)
-        {
-            return;
-        }
-        jointCmdPub_.shutdown();
-        presetPub_.shutdown();
-        actuatorPublishersInitialized_ = false;
-        ROS_INFO("Actuator publishers shut down (dry-run isolation active).");
-    }
-
-    void HighTorqueRLInference::publishJointCommand(const sensor_msgs::JointState& msg)
-    {
-        if (!outputEnabled_ || !allowRealOutput_ || !actuatorPublishersInitialized_)
-        {
-            return;
-        }
-        for (double q : msg.position)
-        {
-            if (!std::isfinite(q))
-            {
-                ROS_ERROR_THROTTLE(1.0, "Refusing to publish non-finite joint command; disarming real output!");
-                disableRealOutput();
-                return;
-            }
-        }
-        jointCmdPub_.publish(msg);
-    }
-
-    void HighTorqueRLInference::publishPresetCommand(const sensor_msgs::JointState& msg)
-    {
-        if (!outputEnabled_ || !allowRealOutput_ || !actuatorPublishersInitialized_)
-        {
-            return;
-        }
-        presetPub_.publish(msg);
-    }
-
     void HighTorqueRLInference::sendProtectDamping()
     {
-#ifdef USE_LIVELYBOT_SDK
         if (!rb_)
         {
             return;
@@ -640,7 +551,6 @@ namespace hightorque_rl_inference
             rb_->Motors[i]->pos_vel_tqe_kp_kd(0.0f, 0.0f, 0.0f, 0.0f, kd);
         }
         rb_->motor_send_2();
-#endif
     }
 
     void HighTorqueRLInference::setDirectMotorTarget(const std::vector<double>& rbtTargets)
@@ -695,8 +605,7 @@ namespace hightorque_rl_inference
 
     bool HighTorqueRLInference::initDirectSdk()
     {
-#ifdef USE_LIVELYBOT_SDK
-        ROS_INFO("=== Initializing Direct SDK mode (livelybot_serial::robot, NO hightorque_rl_control_box) ===");
+        ROS_INFO("=== Initializing Direct SDK (livelybot_serial::robot) ===");
         rb_ = std::make_shared<livelybot_serial::robot>();
         if (rb_->Motors.size() < static_cast<size_t>(numActions_))
         {
@@ -767,7 +676,7 @@ namespace hightorque_rl_inference
         if (publishRbtState_)
         {
             rbtStatePub_ = nh_->advertise<sensor_msgs::JointState>(rbtStateTopic_, 20);
-            ROS_INFO("Direct SDK publishing measured robot states to: %s", rbtStateTopic_.c_str());
+            ROS_INFO("Publishing measured robot states to: %s", rbtStateTopic_.c_str());
         }
 
         directMotorMode_.store(DIRECT_RELAXED);
@@ -775,16 +684,10 @@ namespace hightorque_rl_inference
         ROS_INFO("Direct SDK ready (%zu motors, PD loop @ %.1f Hz, initial motor mode = RELAXED).",
                  rb_->Motors.size(), pdCtrlFreq_);
         return true;
-#else
-        ROS_ERROR("control_mode='direct_sdk', but binary was compiled without USE_LIVELYBOT_SDK! "
-                  "Build with livelybot_serial in catkin_ws or switch control_mode to 'ros_topic'.");
-        return false;
-#endif
     }
 
     void HighTorqueRLInference::pdControlLoop()
     {
-#ifdef USE_LIVELYBOT_SDK
         ros::Rate pdRate(pdCtrlFreq_);
         while (ros::ok() && !quit_.load())
         {
@@ -891,7 +794,6 @@ namespace hightorque_rl_inference
 
             pdRate.sleep();
         }
-#endif
     }
 
     bool HighTorqueRLInference::init()
@@ -916,33 +818,13 @@ namespace hightorque_rl_inference
         nh_->param("joy_vel_yaw_axis", joyVelYawAxis_, joyVelYawAxis_);
         joySub_ = nh_->subscribe(joyTopic, 10, &HighTorqueRLInference::joyCallback, this);
 
-        if (controlMode_ == "direct_sdk")
+        if (!initDirectSdk())
         {
-            if (!initDirectSdk())
-            {
-                return false;
-            }
-            if (!outputEnabled_)
-            {
-                ROS_INFO("DRY-RUN mode active (direct_sdk): motors stay RELAXED (feedback only).");
-            }
+            return false;
         }
-        else
+        if (!outputEnabled_)
         {
-            if (outputEnabled_)
-            {
-                initActuatorPublishers();
-            }
-            else
-            {
-                ROS_INFO("DRY-RUN mode active (ros_topic): /%s_all and /%s_preset are NOT advertised.",
-                         modelType_.c_str(), modelType_.c_str());
-            }
-
-            robotStateSub_ = nh_->subscribe("/sim2real_master_node/rbt_state", 100,
-                                            &HighTorqueRLInference::robotStateCallback, this);
-            motorStateSub_ = nh_->subscribe("/sim2real_master_node/mtr_state", 100,
-                                            &HighTorqueRLInference::motorStateCallback, this);
+            ROS_INFO("DRY-RUN mode active: motors stay RELAXED (feedback only).");
         }
 
         ROS_INFO("Waiting for robot state and IMU data (timeout=%.1f s)...", startupTimeout_);
@@ -1258,47 +1140,31 @@ namespace hightorque_rl_inference
         command_.setZero();
         resetHistory();
         safetyTripped_.store(false);
-
-        if (controlMode_ == "direct_sdk")
-        {
-            directMotorMode_.store(DIRECT_RELAXED);
-        }
-        else
-        {
-            initActuatorPublishers();
-        }
+        directMotorMode_.store(DIRECT_RELAXED);
         outputEnabled_ = true;
 
-        ROS_WARN("Command output ENABLED (REAL, mode=%s). Dry-run preview cleared; state -> NOT_READY. "
-                 "Trigger reset (P / LT+RT+START / control_cmd 'reset') from measured pose before STANDBY/RUNNING.",
-                 controlMode_.c_str());
+        ROS_WARN("Command output ENABLED (REAL). Dry-run preview cleared; state -> NOT_READY. "
+                 "Trigger reset (P / LT+RT+START / control_cmd 'reset') from measured pose before STANDBY/RUNNING.");
     }
 
     void HighTorqueRLInference::disableRealOutput()
     {
-        bool wasActiveDirect = (controlMode_ == "direct_sdk" && directMotorMode_.load() == DIRECT_ACTIVE);
+        bool wasActiveDirect = (directMotorMode_.load() == DIRECT_ACTIVE);
         currentState_ = NOT_READY;
         command_.setZero();
         resetHistory();
         outputEnabled_ = false;
-        if (controlMode_ == "direct_sdk")
+        if (wasActiveDirect)
         {
-            if (wasActiveDirect)
             {
-                {
-                    std::lock_guard<std::mutex> dlk(dampingMutex_);
-                    dampingUntil_ = ros::Time::now() + ros::Duration(0.3);
-                }
-                directMotorMode_.store(DIRECT_DAMPING);
+                std::lock_guard<std::mutex> dlk(dampingMutex_);
+                dampingUntil_ = ros::Time::now() + ros::Duration(0.3);
             }
-            else
-            {
-                directMotorMode_.store(DIRECT_RELAXED);
-            }
+            directMotorMode_.store(DIRECT_DAMPING);
         }
         else
         {
-            shutdownActuatorPublishers();
+            directMotorMode_.store(DIRECT_RELAXED);
         }
         ROS_INFO("Command output DISABLED. Switched to DRY-RUN mode (state -> NOT_READY).");
     }
@@ -1341,22 +1207,14 @@ namespace hightorque_rl_inference
 
         if (outputEnabled_)
         {
-            if (controlMode_ == "direct_sdk")
-            {
-                // 起始目标严格对齐当前实测位置，再激活 PD 线程，避免首帧跳变
-                setDirectMotorTarget(resetStartPos_);
-                ROS_INFO("State transition -> RESETTING (REAL OUTPUT direct_sdk, %.2f s smoothstep, max_delta=%.3f rad).",
-                         effectiveResetDuration_, maxDelta);
-            }
-            else
-            {
-                ROS_INFO("State transition -> RESETTING (REAL OUTPUT, %.2f s smoothstep interpolation on /%s_all).",
-                         effectiveResetDuration_, modelType_.c_str());
-            }
+            // 起始目标严格对齐当前实测位置，再激活 PD 线程，避免首帧跳变
+            setDirectMotorTarget(resetStartPos_);
+            ROS_INFO("State transition -> RESETTING (REAL OUTPUT, %.2f s smoothstep, max_delta=%.3f rad).",
+                     effectiveResetDuration_, maxDelta);
         }
         else
         {
-            ROS_INFO("State transition -> RESETTING (DRY RUN preview, %.2f s smoothstep interpolation; no actuator commands sent).",
+            ROS_INFO("State transition -> RESETTING (DRY RUN preview, %.2f s smoothstep interpolation; motors stay RELAXED).",
                      effectiveResetDuration_);
         }
     }
@@ -1403,7 +1261,7 @@ namespace hightorque_rl_inference
         if (key == ' ')
         {
             ROS_WARN("Space pressed: damping stop and exiting inference node...");
-            if (controlMode_ == "direct_sdk" && directMotorMode_.load() == DIRECT_ACTIVE)
+            if (directMotorMode_.load() == DIRECT_ACTIVE)
             {
                 std::lock_guard<std::mutex> dlk(dampingMutex_);
                 dampingUntil_ = ros::Time(0);
@@ -1575,8 +1433,8 @@ namespace hightorque_rl_inference
             }
         }
 
-        // direct_sdk 模式下支持手柄摇杆直接控速（若外部 /cmd_vel 或键盘刚更新过速度则优先外部指令）
-        if (controlMode_ == "direct_sdk" && joyVelEnable_ && currentState_ == RUNNING &&
+        // 支持手柄摇杆直接控速（若外部 /cmd_vel 或键盘刚更新过速度则优先外部指令）
+        if (joyVelEnable_ && currentState_ == RUNNING &&
             (lastCmdVelTime_.isZero() || (ros::Time::now() - lastCmdVelTime_).toSec() > 0.5))
         {
             auto dz = [](double v) { return (std::abs(v) < 0.08) ? 0.0 : v; };
@@ -1595,70 +1453,6 @@ namespace hightorque_rl_inference
             command_[0] = std::clamp(vx, cmdVelXMin_, cmdVelXMax_);
             command_[1] = std::clamp(vy, cmdVelYMin_, cmdVelYMax_);
             command_[2] = std::clamp(vyaw, cmdVelYawMin_, cmdVelYawMax_);
-        }
-    }
-
-    void HighTorqueRLInference::robotStateCallback(const sensor_msgs::JointState::ConstPtr& msg)
-    {
-        if (msg->position.size() < static_cast<size_t>(numActions_))
-        {
-            return;
-        }
-
-        for (int i = 0; i < numActions_; ++i)
-        {
-            if (!std::isfinite(msg->position[static_cast<size_t>(i)]))
-            {
-                return;
-            }
-            if (msg->velocity.size() >= static_cast<size_t>(numActions_) &&
-                !std::isfinite(msg->velocity[static_cast<size_t>(i)]))
-            {
-                return;
-            }
-        }
-
-        std::unique_lock<std::shared_timed_mutex> lk(mutex_);
-        for (int i = 0; i < numActions_; ++i)
-        {
-            robotJointPositions_[i] = msg->position[static_cast<size_t>(i)];
-            if (msg->velocity.size() >= static_cast<size_t>(numActions_))
-            {
-                robotJointVelocities_[i] = msg->velocity[static_cast<size_t>(i)];
-            }
-        }
-        lastStateTime_ = ros::Time::now();
-
-        if (!stateReceived_)
-        {
-            stateReceived_ = true;
-        }
-    }
-
-    void HighTorqueRLInference::motorStateCallback(const sensor_msgs::JointState::ConstPtr& msg)
-    {
-        if (msg->position.size() < static_cast<size_t>(numActions_))
-        {
-            return;
-        }
-
-        std::unique_lock<std::shared_timed_mutex> lk(mutex_);
-        for (int i = 0; i < numActions_; ++i)
-        {
-            int policyIdx = actualToPolicyMap_[i];
-            if (policyIdx >= 0 && policyIdx < numActions_)
-            {
-                motorJointPositions_[policyIdx] = msg->position[static_cast<size_t>(i)] * motorDirection_[i];
-                if (msg->velocity.size() >= static_cast<size_t>(numActions_))
-                {
-                    motorJointVelocities_[policyIdx] = msg->velocity[static_cast<size_t>(i)] * motorDirection_[i];
-                }
-            }
-        }
-
-        if (!stateReceived_)
-        {
-            stateReceived_ = true;
         }
     }
 
@@ -1720,8 +1514,7 @@ namespace hightorque_rl_inference
             keyboard = std::make_unique<KeyboardInput>();
         }
 
-        ROS_INFO("Ready. Backend: %s | Mode: %s | State: NOT_READY",
-                 controlMode_.c_str(),
+        ROS_INFO("Ready. Backend: direct_sdk (livelybot_serial) | Mode: %s | State: NOT_READY",
                  outputEnabled_ ? "REAL OUTPUT" : "DRY RUN (output OFF)");
         ROS_INFO("  Joystick : LT+RT+RB=enable real output, LT+RT+BACK=disarm/E-stop to dry-run, "
                  "LT+RT+START=reset->STANDBY, LT+RT+LB=STANDBY<->RUNNING");
@@ -1785,11 +1578,8 @@ namespace hightorque_rl_inference
                 break;
             }
 
-            // direct_sdk 模式下发布实测状态给网页监控（与控制盒话题兼容）
-            if (controlMode_ == "direct_sdk")
-            {
-                publishDirectRobotState();
-            }
+            // 发布实测状态给只读网页监控
+            publishDirectRobotState();
 
             // 每周期发布控制端使能与状态遥测，供只读关节监控页判断 ON / OFF · 空跑
             monitorPub_.publishEnable(outputEnabled_, stateToString(currentState_), command_);
@@ -1806,11 +1596,7 @@ namespace hightorque_rl_inference
                 double u = std::clamp(elapsed / std::max(effectiveResetDuration_, 0.1), 0.0, 1.0);
                 double blend = smoothstep(u);
 
-                sensor_msgs::JointState msg;
-                msg.header.stamp = ros::Time(0);
-                msg.position.assign(static_cast<size_t>(cmdJointSize_), 0.0);
                 bool allFinite = true;
-
                 for (int i = 0; i < numActions_; ++i)
                 {
                     size_t idx = static_cast<size_t>(i);
@@ -1821,10 +1607,6 @@ namespace hightorque_rl_inference
                         break;
                     }
                     targetPositions[idx] = q;
-                    if (i < cmdJointSize_)
-                    {
-                        msg.position[idx] = q;
-                    }
                 }
 
                 if (!allFinite)
@@ -1845,14 +1627,7 @@ namespace hightorque_rl_inference
                 if (outputEnabled_)
                 {
                     monitorPub_.publishTarget(targetPositions, stateToString(currentState_));
-                    if (controlMode_ == "direct_sdk")
-                    {
-                        setDirectMotorTarget(targetPositions);
-                    }
-                    else
-                    {
-                        publishJointCommand(msg);
-                    }
+                    setDirectMotorTarget(targetPositions);
                 }
                 else
                 {
@@ -1883,30 +1658,16 @@ namespace hightorque_rl_inference
                 rawAction_.setZero();
                 updateObservation();
 
-                sensor_msgs::JointState msg;
-                msg.header.stamp = ros::Time(0);
-                msg.position.assign(static_cast<size_t>(cmdJointSize_), 0.0);
                 for (int i = 0; i < numActions_; ++i)
                 {
                     size_t idx = static_cast<size_t>(i);
                     targetPositions[idx] = resetTargetPos_[idx];
-                    if (i < cmdJointSize_)
-                    {
-                        msg.position[idx] = resetTargetPos_[idx];
-                    }
                 }
 
                 if (outputEnabled_)
                 {
                     monitorPub_.publishTarget(targetPositions, stateToString(currentState_));
-                    if (controlMode_ == "direct_sdk")
-                    {
-                        setDirectMotorTarget(targetPositions);
-                    }
-                    else
-                    {
-                        publishJointCommand(msg);
-                    }
+                    setDirectMotorTarget(targetPositions);
                 }
                 else
                 {
@@ -1921,9 +1682,6 @@ namespace hightorque_rl_inference
             updateObservation();
             updateAction();
 
-            sensor_msgs::JointState msg;
-            msg.header.stamp = ros::Time(0);
-            msg.position.assign(static_cast<size_t>(cmdJointSize_), 0.0);
             std::fill(targetPositions.begin(), targetPositions.end(), 0.0);
 
             double scale = (currentState_ == RUNNING) ? actionScale_ : standbyActionScale_;
@@ -1946,10 +1704,6 @@ namespace hightorque_rl_inference
                 {
                     targetPositions[static_cast<size_t>(rbtIdx)] = rbtTarget;
                 }
-                if (rbtIdx >= 0 && rbtIdx < cmdJointSize_)
-                {
-                    msg.position[static_cast<size_t>(rbtIdx)] = rbtTarget;
-                }
             }
 
             if (!allFinite)
@@ -1966,14 +1720,7 @@ namespace hightorque_rl_inference
             if (outputEnabled_)
             {
                 monitorPub_.publishTarget(targetPositions, stateToString(currentState_));
-                if (controlMode_ == "direct_sdk")
-                {
-                    setDirectMotorTarget(targetPositions);
-                }
-                else
-                {
-                    publishJointCommand(msg);
-                }
+                setDirectMotorTarget(targetPositions);
             }
             else
             {

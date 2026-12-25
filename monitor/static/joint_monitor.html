@@ -105,7 +105,7 @@ header{display:flex;justify-content:space-between;align-items:center;gap:20px;fl
 </main>
 
 <footer>
-  网页仅用于查看和记录数据，不发送任何运动控制指令。数据来源：<code>/sim2real_master_node/rbt_state</code>、<code>/imu/data</code>、<code>/hightorque_rl/monitor/*</code> 与实际命令话题（如 <code>/pi_all</code>）。
+  网页仅用于查看和记录数据，不发送任何运动控制指令。数据来源：<code>/sim2real_master_node/rbt_state</code>、<code>/imu/data</code> 与 <code>/hightorque_rl/monitor/*</code>。
   推理节点默认以空跑模式（<code>dry_run:=true</code>）启动：未使能真实输出时显示 <strong>OFF · 空跑</strong>，虚线为策略实时计算的预览目标，不向机器人发布任何执行器命令。
   按键盘 <code>9</code>、手柄 <code>LT+RT+RB</code> 或发送 <code>control_cmd: enable</code> 显式接管后，会清空空跑状态并退回 <code>NOT_READY</code>，需重新触发复位（<code>P</code> / <code>LT+RT+START</code>）后方可进入 <code>STANDBY</code> / <code>RUNNING</code> 真实输出。
 </footer>

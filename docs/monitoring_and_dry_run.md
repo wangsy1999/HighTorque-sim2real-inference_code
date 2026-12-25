@@ -7,8 +7,8 @@
 ## 1. 空跑模式（Dry-Run）与安全接管
 
 ### 设计原则
-- **默认空跑启动**：`config_example.yaml` 与 `hightorque_rl_inference.launch` 默认设置 `dry_run: true`。节点启动后处于 `output_enabled = false` 状态，**不会创建也不广告 `/pi_all` 与 `/pi_preset` 执行器发布者**，从 ROS 通信层面隔离真实电机控制。
-- **全流程真实推理预览**：空跑期间仍实时订阅 `/sim2real_master_node/rbt_state` 与 `/imu/data`，完整构建 47×15 观测向量、运行 RKNN 策略并计算平滑复位/策略目标，但目标仅发布到监控遥测话题 `/hightorque_rl/monitor/dry_run_target`。
+- **默认空跑启动**：`config_example.yaml` 与 `standalone_pi.launch` / `hightorque_rl_inference.launch` 默认设置 `dry_run: true`。节点启动后处于 `output_enabled = false` 状态，**500 Hz 底层 PD 线程保持 `DIRECT_RELAXED`（仅读取电机反馈，不下发任何力矩或位置指令）**，从执行层隔离真实电机控制。
+- **全流程真实推理预览**：空跑期间仍实时读取 `livelybot_serial::robot` 电机反馈与 `/imu/data`（并发布实测关节状态到 `/sim2real_master_node/rbt_state` 供网页监控订阅），完整构建 47×15 观测向量、运行 RKNN 策略并计算平滑复位/策略目标，但目标仅发布到监控遥测话题 `/hightorque_rl/monitor/dry_run_target`。
 - **显式接管且清空历史**：只有在用户显式触发接管（键盘 `9`、手柄 `LT+RT+RB` 或 `control_cmd: enable`）且传感器数据新鲜、全部数值有限时，才会启用真实输出；接管瞬间会**清空所有空跑状态并强制退回 `NOT_READY`**，必须重新执行复位（`P` / `LT+RT+START`）才能进入 `STANDBY` / `RUNNING`，绝不沿用空跑目标。
 - **空跑锁定开关**：设置 `allow_real_output:=false` 时，节点严格锁定在空跑模式，拒绝任何真实输出接管请求。
 
@@ -38,7 +38,7 @@ roslaunch hightorque_rl_inference hightorque_rl_inference.launch dry_run:=false
 | 空跑复位预览 / 真实复位 -> `STANDBY` | `P` | `LT + RT + START` | `reset` |
 | 切换 `STANDBY` <-> `RUNNING` | `R` | `LT + RT + LB` | `toggle`（或 `run` / `standby`） |
 | 显式接管：使能真实输出（重置为 `NOT_READY`） | `9` | `LT + RT + RB` | `enable` |
-| 切回空跑：关闭真实输出并注销执行器发布者 | `0` | `LT + RT + BACK` | `disable` |
+| 切回空跑：关闭真实输出（短暂阻尼保护后卸力） | `0` | `LT + RT + BACK` | `disable` |
 | 调整速度指令（`RUNNING` 状态） | `W/S`、`A/D`、`Q/E`、`X` 清零 | `/cmd_vel` | `/cmd_vel` |
 | 停止并退出 | `Space` / `Ctrl+C` | — | `stop` |
 
@@ -64,7 +64,7 @@ rostopic pub -1 /hightorque_rl_inference_node/control_cmd std_msgs/String "data:
 
 ```bash
 # 方式 A：直接运行脚本（默认监听 0.0.0.0:8765，支持同网段电脑浏览器访问）
-bash monitor/monitor.sh 0.0.0.0 8765 pi
+bash monitor/monitor.sh 0.0.0.0 8765
 
 # 方式 B：直接调用 Python（仅需 Python 3.8+ 与 ROS1 rospy，无 Flask/FastAPI 等额外 Web 依赖）
 python3 monitor/joint_monitor.py \

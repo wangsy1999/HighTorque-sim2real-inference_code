@@ -143,8 +143,6 @@ class JointMonitor:
         self.imu_at = None
         self.imu_count = 0
 
-        self.command = None
-        self.command_at = None
         self.target = None
         self.target_at = None
         self.dry_target = None
@@ -354,14 +352,6 @@ class JointMonitor:
             self.cmd_vel = vals
             self.cmd_vel_at = time.monotonic()
 
-    def on_command(self, msg):
-        command = _extract_joint_targets(msg, len(self.names))
-        if command is None:
-            return
-        with self.lock:
-            self.command = command
-            self.command_at = time.monotonic()
-
     def on_target(self, msg):
         target = _extract_joint_targets(msg, len(self.names))
         if target is None:
@@ -420,8 +410,6 @@ class JointMonitor:
         with self.lock:
             if now < self.next_capture:
                 return
-            command = self.command
-            command_fresh = self.command_at is not None and now - self.command_at < 0.5
             target = self.target
             target_fresh = self.target_at is not None and now - self.target_at < 0.5
             enable = self.enable
@@ -448,15 +436,7 @@ class JointMonitor:
             if not (math.isfinite(q) and math.isfinite(dq)):
                 return
 
-            desired = (
-                dry_target
-                if dry_run
-                else target
-                if target_fresh
-                else command
-                if command_fresh
-                else None
-            )
+            desired = dry_target if dry_run else target if target_fresh else None
             q_target, dq_target = desired[index] if desired is not None else (0.0, 0.0)
             target_available = desired is not None
             joints.append(
@@ -473,7 +453,7 @@ class JointMonitor:
                     "kd": self.kd[index],
                     "target_available": target_available,
                     "enabled": enable[index] if enable_fresh else None,
-                    "active": command_fresh,
+                    "active": bool(target_fresh and not dry_run),
                 }
             )
 
@@ -512,7 +492,7 @@ class JointMonitor:
 
 
 def load_config_defaults(config_path):
-    """Optionally read model_type, num_actions, joint_names, monitor_topic_prefix from YAML."""
+    """Optionally read num_actions, joint_names, monitor_topic_prefix, rbt_state_topic from YAML."""
     if not config_path:
         return {}
     try:
@@ -530,9 +510,7 @@ def load_config_defaults(config_path):
 def main():
     parser = argparse.ArgumentParser(description="HighTorque ROS1 read-only web joint monitor")
     parser.add_argument("--config", type=Path, help="Optional YAML config (e.g. config_example.yaml)")
-    parser.add_argument("--model-type", default=None, help="Robot model_type for /<model_type>_all (default: pi)")
-    parser.add_argument("--state-topic", default="/sim2real_master_node/rbt_state")
-    parser.add_argument("--command-topic", default=None, help="Override actuator command topic (default: /<model_type>_all)")
+    parser.add_argument("--state-topic", default=None, help="Measured robot state topic (default: from config or /sim2real_master_node/rbt_state)")
     parser.add_argument("--imu-topic", default="/imu/data")
     parser.add_argument("--cmd-vel-topic", default="/cmd_vel")
     parser.add_argument("--monitor-prefix", default=None, help="Monitor telemetry prefix (default: /hightorque_rl/monitor)")
@@ -546,8 +524,7 @@ def main():
         parser.error("rate must be positive; port must be 1..65535")
 
     cfg = load_config_defaults(args.config)
-    model_type = args.model_type or cfg.get("model_type") or "pi"
-    command_topic = args.command_topic or f"/{model_type}_all"
+    state_topic = args.state_topic or cfg.get("rbt_state_topic") or "/sim2real_master_node/rbt_state"
     monitor_prefix = (args.monitor_prefix or cfg.get("monitor_topic_prefix") or "/hightorque_rl/monitor").rstrip("/")
     num_actions = int(cfg.get("num_actions", len(DEFAULT_JOINT_NAMES)))
     cfg_names = cfg.get("joint_names")
@@ -572,9 +549,8 @@ def main():
     )
 
     subscribers = [
-        rospy.Subscriber(args.state_topic, JointState, monitor.on_state, queue_size=10),
+        rospy.Subscriber(state_topic, JointState, monitor.on_state, queue_size=10),
         rospy.Subscriber(args.imu_topic, Imu, monitor.on_imu, queue_size=10),
-        rospy.Subscriber(command_topic, JointState, monitor.on_command, queue_size=10),
         rospy.Subscriber(f"{monitor_prefix}/target", JointState, monitor.on_target, queue_size=10),
         rospy.Subscriber(f"{monitor_prefix}/dry_run_target", JointState, monitor.on_dry_target, queue_size=10),
         rospy.Subscriber(f"{monitor_prefix}/enable", JointState, monitor.on_enable, queue_size=10),
@@ -584,7 +560,7 @@ def main():
     try:
         monitor.start()
         print(
-            f"Subscribed (read-only): state={args.state_topic}, cmd={command_topic}, "
+            f"Subscribed (read-only): state={state_topic}, "
             f"imu={args.imu_topic}, monitor={monitor_prefix}/*. Ctrl+C to exit.",
             flush=True,
         )

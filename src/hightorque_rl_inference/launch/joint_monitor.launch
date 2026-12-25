@@ -1,7 +1,6 @@
 <?xml version="1.0"?>
 <launch>
   <arg name="config_file" default="$(find hightorque_rl_inference)/config_example.yaml"/>
-  <arg name="model_type" default="pi"/>
   <arg name="host" default="0.0.0.0"/>
   <arg name="port" default="8765"/>
   <arg name="rate" default="50"/>
@@ -12,5 +11,5 @@
         pkg="hightorque_rl_inference"
         type="joint_monitor"
         output="screen"
-        args="--config $(arg config_file) --model-type $(arg model_type) --host $(arg host) --port $(arg port) --rate $(arg rate) --monitor-prefix $(arg monitor_prefix) --record-dir $(arg record_dir)"/>
+        args="--config $(arg config_file) --host $(arg host) --port $(arg port) --rate $(arg rate) --monitor-prefix $(arg monitor_prefix) --record-dir $(arg record_dir)"/>
 </launch>
