@@ -510,7 +510,7 @@ def load_config_defaults(config_path):
 def main():
     parser = argparse.ArgumentParser(description="HighTorque ROS1 read-only web joint monitor")
     parser.add_argument("--config", type=Path, help="Optional YAML config (e.g. config_example.yaml)")
-    parser.add_argument("--state-topic", default=None, help="Measured robot state topic (default: from config or /sim2real_master_node/rbt_state)")
+    parser.add_argument("--state-topic", default=None, help="Measured robot state topic (default: from config or <monitor-prefix>/state)")
     parser.add_argument("--imu-topic", default="/imu/data")
     parser.add_argument("--cmd-vel-topic", default="/cmd_vel")
     parser.add_argument("--monitor-prefix", default=None, help="Monitor telemetry prefix (default: /hightorque_rl/monitor)")
@@ -524,8 +524,8 @@ def main():
         parser.error("rate must be positive; port must be 1..65535")
 
     cfg = load_config_defaults(args.config)
-    state_topic = args.state_topic or cfg.get("rbt_state_topic") or "/sim2real_master_node/rbt_state"
     monitor_prefix = (args.monitor_prefix or cfg.get("monitor_topic_prefix") or "/hightorque_rl/monitor").rstrip("/")
+    state_topic = args.state_topic or cfg.get("rbt_state_topic") or f"{monitor_prefix}/state"
     num_actions = int(cfg.get("num_actions", len(DEFAULT_JOINT_NAMES)))
     cfg_names = cfg.get("joint_names")
     if isinstance(cfg_names, list) and len(cfg_names) == num_actions:

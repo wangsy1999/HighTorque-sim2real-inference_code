@@ -87,7 +87,7 @@ max_tilt_rad: 0.90            # 最大允许倾角 [rad] (~51.5 deg)
 fault_protect_enable: false   # 电机上报 fault 时是否自动卸力（首次调试可先 false 观察日志）
 joy_vel_enable: true          # 支持手柄摇杆直接给速度（外部 /cmd_vel 活跃时自动优先外部）
 publish_rbt_state: true       # 发布实测状态到 rbt_state_topic，供网页监控无缝订阅
-rbt_state_topic: "/sim2real_master_node/rbt_state"
+rbt_state_topic: "/hightorque_rl/monitor/state"
 
 # 空跑与关节监控遥测配置（参考 g1_deploy：默认启动即空跑，不发送执行器指令）
 dry_run: true

@@ -10,7 +10,7 @@
  *   dedicated 500 Hz PD thread (applying map_index, motor_direction, urdf_offset, kp/kd).
  * - In DRY-RUN mode (default on startup), motors stay completely relaxed (only reading
  *   feedback), while live robot joint states are published to `rbt_state_topic`
- *   ("/sim2real_master_node/rbt_state") for the read-only web joint monitor.
+ *   ("/hightorque_rl/monitor/state") for the read-only web joint monitor.
  * - Real motor output is only energized after explicit handover ('9' / LT+RT+RB /
  *   control_cmd "enable") AND a fresh smoothstep reset ('P' / LT+RT+START / "reset").
  * - Disarming, tilt/fault protection, or SIGINT/SIGTERM immediately applies damping
@@ -153,7 +153,7 @@ namespace hightorque_rl_inference
         startupTimeout_ = 10.0;
         stateTimeout_ = 0.5;
         monitorTopicPrefix_ = "/hightorque_rl/monitor";
-        rbtStateTopic_ = "/sim2real_master_node/rbt_state";
+        rbtStateTopic_ = "/hightorque_rl/monitor/state";
 
         dryRun_ = true;
         allowRealOutput_ = true;

@@ -8,7 +8,7 @@
 
 ### 设计原则
 - **默认空跑启动**：`config_example.yaml` 与 `standalone_pi.launch` / `hightorque_rl_inference.launch` 默认设置 `dry_run: true`。节点启动后处于 `output_enabled = false` 状态，**500 Hz 底层 PD 线程保持 `DIRECT_RELAXED`（仅读取电机反馈，不下发任何力矩或位置指令）**，从执行层隔离真实电机控制。
-- **全流程真实推理预览**：空跑期间仍实时读取 `livelybot_serial::robot` 电机反馈与 `/imu/data`（并发布实测关节状态到 `/sim2real_master_node/rbt_state` 供网页监控订阅），完整构建 47×15 观测向量、运行 RKNN 策略并计算平滑复位/策略目标，但目标仅发布到监控遥测话题 `/hightorque_rl/monitor/dry_run_target`。
+- **全流程真实推理预览**：空跑期间仍实时读取 `livelybot_serial::robot` 电机反馈与 `/imu/data`（并发布实测关节状态到 `/hightorque_rl/monitor/state` 供网页监控订阅），完整构建 47×15 观测向量、运行 RKNN 策略并计算平滑复位/策略目标，但目标仅发布到监控遥测话题 `/hightorque_rl/monitor/dry_run_target`。
 - **显式接管且清空历史**：只有在用户显式触发接管（键盘 `9`、手柄 `LT+RT+RB` 或 `control_cmd: enable`）且传感器数据新鲜、全部数值有限时，才会启用真实输出；接管瞬间会**清空所有空跑状态并强制退回 `NOT_READY`**，必须重新执行复位（`P` / `LT+RT+START`）才能进入 `STANDBY` / `RUNNING`，绝不沿用空跑目标。
 - **空跑锁定开关**：设置 `allow_real_output:=false` 时，节点严格锁定在空跑模式，拒绝任何真实输出接管请求。
 
@@ -90,6 +90,7 @@ roslaunch hightorque_rl_inference joint_monitor.launch host:=0.0.0.0 port:=8765
 
 | 话题 | 消息类型 | 说明 |
 | --- | --- | --- |
+| `/hightorque_rl/monitor/state` | `sensor_msgs/JointState` | 机器人实测关节角、速度与反馈力矩（机器人坐标系，rad / rad·s⁻¹ / Nm） |
 | `/hightorque_rl/monitor/enable` | `sensor_msgs/JointState` | `position[i]` 为 1.0/0.0 使能状态，`header.frame_id` 为状态名，`velocity[0..2]` 为当前速度指令 |
 | `/hightorque_rl/monitor/target` | `sensor_msgs/JointState` | 真实输出模式下的目标关节角（机器人坐标系，rad） |
 | `/hightorque_rl/monitor/dry_run_target` | `sensor_msgs/JointState` | 空跑模式下的预览目标关节角（机器人坐标系，rad） |

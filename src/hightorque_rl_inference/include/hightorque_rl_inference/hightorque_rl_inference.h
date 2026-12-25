@@ -94,7 +94,7 @@ namespace hightorque_rl_inference
 
             std::shared_ptr<ros::NodeHandle> nh_;
 
-            // 发布机器人实测状态（默认 /sim2real_master_node/rbt_state，供只读网页监控订阅）
+            // 发布机器人实测状态（默认 /hightorque_rl/monitor/state，供只读网页监控订阅）
             ros::Publisher rbtStatePub_;
 
             // 只读监控遥测发布器（独立话题，永不向执行器发布指令）
