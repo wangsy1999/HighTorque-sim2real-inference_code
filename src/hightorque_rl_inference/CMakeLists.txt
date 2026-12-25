@@ -27,6 +27,7 @@ add_compile_options(-std=c++17)
 # 构建此功能包所需的 ROS 包
 find_package(catkin REQUIRED COMPONENTS
   roscpp          # ROS C++ client library / ROS C++ 客户端库
+  std_msgs        # Standard message types (String) / 标准消息类型
   sensor_msgs     # Sensor message types (JointState, Imu, Joy) / 传感器消息类型
   geometry_msgs   # Geometry message types (Twist) / 几何消息类型
   roslib          # ROS library utilities (package path) / ROS 库工具
@@ -52,7 +53,7 @@ pkg_check_modules(YAMLCPP REQUIRED yaml-cpp)
 catkin_package(
   INCLUDE_DIRS include
   LIBRARIES ${PROJECT_NAME}
-  CATKIN_DEPENDS roscpp sensor_msgs geometry_msgs
+  CATKIN_DEPENDS roscpp std_msgs sensor_msgs geometry_msgs
 )
 
 # ================================================================================
@@ -138,3 +139,16 @@ install(DIRECTORY include/${PROJECT_NAME}/
 install(DIRECTORY launch/
   DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/launch
 )
+
+# Install read-only web joint monitor script and assets
+# 安装只读网页关节监控脚本与静态资源
+catkin_install_python(PROGRAMS
+  scripts/joint_monitor
+  DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
+)
+
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../monitor")
+  install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../../monitor/"
+    DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/monitor
+  )
+endif()

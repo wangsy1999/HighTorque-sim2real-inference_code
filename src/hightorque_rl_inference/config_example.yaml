@@ -55,8 +55,9 @@ clip_output_upper: [ 1.00,  0.45,  0.65,  1.30,  0.75,  0.40,
                      1.00,  0.45,  0.65,  1.30,  0.75,  0.40]
 
 # 动作缩放（对齐 PaiCfg.control.action_scale = 0.25）
+# standby_action_scale 为 0.0 时，复位完成后在 STANDBY 稳定保持默认位姿（与 g1_deploy 一致）；设为正值则启用保守策略待机
 action_scale: 0.25
-standby_action_scale: 0.05
+standby_action_scale: 0.0
 
 # 机器人空间映射与默认角（底层 LowlevelControllerNode 已按 pi_pd_config.yaml 应用了
 # urdf_offset [-0.25, 0, 0, 0.65, -0.40, 0]、direction 和 map_index，
@@ -68,8 +69,27 @@ joint_direction: [1, 1, 1, 1, 1, 1,
                   1, 1, 1, 1, 1, 1]
 
 # 底层电机空间参考参数（对齐 control_box/install/share/sim2real/config/pi_config/pi_pd_config.yaml）
+# 注意：外部 develop 模式下底层 PD 由机器人上的 pi_pd_config.yaml 生效，此处 kp/kd 同步记录训练增益并供监控页与 CSV 展示
+kp: [60, 48, 36, 60, 48, 24,
+     60, 48, 36, 60, 48, 24]
+kd: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+     0.5, 0.5, 0.5, 0.5, 0.5, 0.5]
 motor_direction: [1,  1, -1, -1,  1,  1,
                  -1,  1, -1,  1, -1,  1]
 map_index: [5, 4, 3, 2, 1, 0, 11, 10, 9, 8, 7, 6]
 urdf_dof_pos_offset: [-0.25, 0.00, 0.00, 0.65, -0.40, 0.00,
                       -0.25, 0.00, 0.00, 0.65, -0.40, 0.00]
+
+# 空跑与关节监控遥测配置（参考 g1_deploy：默认启动即空跑，不发送执行器指令）
+dry_run: true
+allow_real_output: true
+auto_dry_run: false
+enable_keyboard: true
+reset_duration: 3.0
+startup_timeout: 10.0
+state_timeout: 0.5
+monitor_topic_prefix: "/hightorque_rl/monitor"
+joint_names: [
+  "l_hip_pitch", "l_hip_roll", "l_thigh", "l_calf", "l_ankle_pitch", "l_ankle_roll",
+  "r_hip_pitch", "r_hip_roll", "r_thigh", "r_calf", "r_ankle_pitch", "r_ankle_roll"
+]

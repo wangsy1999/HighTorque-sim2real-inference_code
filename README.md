@@ -16,9 +16,13 @@ This is an open-source ROS1-based reinforcement learning inference demonstration
 **Key Features:**
 - 🤖 Real-time RL policy inference on ARM-based controllers
 - 🔧 Easy-to-configure YAML parameter system
-- 🎮 Joystick control for state transitions
+- 🎮 Joystick, keyboard, and ROS topic control for state transitions
+- 🛡️ Dry-run preview mode (output OFF by default until explicit handover, inspired by `g1_deploy`)
+- 🌐 Read-only web joint & IMU monitor with 20s live plots and asynchronous CSV recording
 - 📊 Comprehensive observation and action processing
-- 🚀 100Hz control loop for smooth robot motion
+- 🚀 50Hz / 100Hz configurable control loop for smooth robot motion
+
+> **Dry-Run & Web Joint Monitor**: See [docs/monitoring_and_dry_run.md](docs/monitoring_and_dry_run.md) for dry-run startup, handover sequences, telemetry topics, web dashboard, and CSV recording.
 
 ### System Architecture
 
@@ -443,9 +447,13 @@ hightorque_rl_custom/
 **核心特性：**
 - 🤖 在 ARM 架构控制器上实时运行强化学习策略推理
 - 🔧 简单易用的 YAML 参数配置系统
-- 🎮 手柄控制状态切换
+- 🎮 支持手柄、终端键盘与 ROS 话题状态切换
+- 🛡️ 默认空跑预览模式（仿照 `g1_deploy`，未显式接管前绝不发布真实执行器命令）
+- 🌐 只读网页关节与 IMU 实时监控（20 秒曲线、误差跟踪、异步 CSV 录制）
 - 📊 完整的观测值和动作处理流程
-- 🚀 100Hz 控制频率，实现流畅的机器人运动
+- 🚀 可配置 50Hz / 100Hz 控制频率，实现流畅的机器人运动
+
+> **空跑与关节监控使用说明**：详见 [docs/monitoring_and_dry_run.md](docs/monitoring_and_dry_run.md)。
 
 ### 系统架构
 

@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""ROS1 catkin script wrapper for the read-only HighTorque web joint monitor."""
+from pathlib import Path
+import sys
+
+
+def _locate_monitor_dir():
+    here = Path(__file__).resolve()
+    candidates = [
+        here.parents[3] / "monitor",  # source checkout: <repo>/src/hightorque_rl_inference/scripts/joint_monitor
+        here.parents[1] / "monitor",
+        here.parents[2] / "share" / "hightorque_rl_inference" / "monitor",  # catkin install space
+    ]
+    for candidate in candidates:
+        if (candidate / "joint_monitor.py").is_file():
+            return candidate
+    raise FileNotFoundError("Cannot locate monitor/joint_monitor.py")
+
+
+def main():
+    monitor_dir = _locate_monitor_dir()
+    sys.path.insert(0, str(monitor_dir))
+    import joint_monitor
+
+    joint_monitor.main()
+
+
+if __name__ == "__main__":
+    main()

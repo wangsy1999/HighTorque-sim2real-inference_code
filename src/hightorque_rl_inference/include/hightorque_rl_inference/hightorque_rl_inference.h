@@ -1,14 +1,20 @@
 #ifndef HIGHTORQUE_RL_INFERENCE_H
 #define HIGHTORQUE_RL_INFERENCE_H
 
-#include <ros/ros.h>
-#include <sensor_msgs/JointState.h>
-#include <sensor_msgs/Imu.h>
-#include <geometry_msgs/Twist.h>
+#include "hightorque_rl_inference/keyboard_input.h"
+#include "hightorque_rl_inference/monitor_publisher.h"
+
 #include <Eigen/Dense>
-#include <memory>
+#include <atomic>
 #include <deque>
+#include <geometry_msgs/Twist.h>
+#include <memory>
+#include <ros/ros.h>
+#include <sensor_msgs/Imu.h>
+#include <sensor_msgs/JointState.h>
+#include <sensor_msgs/Joy.h>
 #include <shared_mutex>
+#include <std_msgs/String.h>
 #include <string>
 #include <vector>
 
@@ -22,14 +28,25 @@ namespace hightorque_rl_inference
     class HighTorqueRLInference
     {
         public:
-            HighTorqueRLInference(std::shared_ptr<ros::NodeHandle> nh);
+            explicit HighTorqueRLInference(std::shared_ptr<ros::NodeHandle> nh);
             ~HighTorqueRLInference();
 
             bool init();
             void run();
-            void stop() { quit_ = true; }
+            void stop() { quit_.store(true); }
 
         private:
+            enum State
+            {
+                NOT_READY,
+                RESETTING,
+                STANDBY,
+                RUNNING
+            };
+
+            static const char* stateToString(State state);
+            static double smoothstep(double u);
+
             bool loadPolicy();
             void updateObservation();
             void updateAction();
@@ -37,22 +54,48 @@ namespace hightorque_rl_inference
             void quat2euler();
             void computeProjectedGravity();
 
+            void initActuatorPublishers();
+            void shutdownActuatorPublishers();
+            void publishJointCommand(const sensor_msgs::JointState& msg);
+            void publishPresetCommand(const sensor_msgs::JointState& msg);
+
+            bool isSensorDataFresh(std::string& reason);
+            void enableRealOutput();
+            void disableRealOutput();
+            void beginReset();
+            void toggleRunning();
+            void handleKeyboardInput(char key);
+            void handleControlCommand(const std::string& cmd);
+            void handleJoyInput(ros::Time& lastTrigger);
+
             void robotStateCallback(const sensor_msgs::JointState::ConstPtr& msg);
             void motorStateCallback(const sensor_msgs::JointState::ConstPtr& msg);
             void imuCallback(const sensor_msgs::Imu::ConstPtr& msg);
             void cmdVelCallback(const geometry_msgs::Twist::ConstPtr& msg);
+            void joyCallback(const sensor_msgs::Joy::ConstPtr& msg);
+            void controlCmdCallback(const std_msgs::String::ConstPtr& msg);
 
             std::shared_ptr<ros::NodeHandle> nh_;
 
+            // 真实执行器发布者：空跑模式下不创建，显式使能接管后才初始化
             ros::Publisher jointCmdPub_;
             ros::Publisher presetPub_;
+            bool actuatorPublishersInitialized_{false};
+
+            // 只读监控遥测发布器（独立话题，永不向执行器发布指令）
+            MonitorPublisher monitorPub_;
+
             ros::Subscriber robotStateSub_;
             ros::Subscriber motorStateSub_;
             ros::Subscriber imuSub_;
             ros::Subscriber cmdVelSub_;
+            ros::Subscriber joySub_;
+            ros::Subscriber controlCmdSub_;
 
             std::string modelType_;
             std::string policyPath_;
+            std::string monitorTopicPrefix_;
+            std::vector<std::string> jointNames_;
             int numActions_;
             int cmdJointSize_;
             int numSingleObs_;
@@ -60,6 +103,16 @@ namespace hightorque_rl_inference
             double rlCtrlFreq_;
             double cycleTime_;
             double clipObs_;
+            double resetDuration_;
+            double startupTimeout_;
+            double stateTimeout_;
+
+            // 空跑与安全接管配置（默认启动即空跑，与 g1_deploy 保持一致）
+            bool dryRun_{true};
+            bool allowRealOutput_{true};
+            bool autoDryRun_{false};
+            bool enableKeyboard_{true};
+            bool outputEnabled_{false};
 
             double cmdLinVelScale_;
             double cmdAngVelScale_;
@@ -118,11 +171,33 @@ namespace hightorque_rl_inference
             std::vector<int> motorDirection_;
             std::vector<int> actualToPolicyMap_;
 
+            // 复位插值状态（机器人坐标系）
+            ros::Time resetStartTime_;
+            std::vector<double> resetStartPos_;
+            std::vector<double> resetTargetPos_;
+
+            // 传感器新鲜度时间戳
+            ros::Time lastStateTime_;
+            ros::Time lastImuTime_;
+
+            // 手柄按键/轴配置（在 init() 中一次性读取，避免控制循环内重复访问参数服务器）
+            int joyAxisLt_{2};
+            int joyAxisRt_{5};
+            int joyBtnStart_{7};
+            int joyBtnLb_{4};
+            int joyBtnRb_{5};
+            int joyBtnBack_{6};
+
+            // 手柄与控制命令缓冲
+            bool joyReady_{false};
+            sensor_msgs::Joy joyMsg_;
+            std::deque<std::string> pendingControlCmds_;
+
             double step_;
 
-            bool quit_;
-            bool stateReceived_;
-            bool imuReceived_;
+            std::atomic<bool> quit_{false};
+            bool stateReceived_{false};
+            bool imuReceived_{false};
 
 #ifdef PLATFORM_ARM
             bool rknnInitialized_{false};
@@ -132,14 +207,7 @@ namespace hightorque_rl_inference
             rknn_output rknnOutputs_[1]{};
 #endif
 
-            // 状态机（类内成员）
-            enum State
-            {
-                NOT_READY,
-                STANDBY,
-                RUNNING
-            };
-            State currentState_ = NOT_READY;
+            State currentState_{NOT_READY};
     };
 
 } // namespace hightorque_rl_inference

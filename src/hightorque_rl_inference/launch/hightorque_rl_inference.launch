@@ -1,15 +1,26 @@
 <?xml version="1.0"?>
 <launch>
-  <node name="hightorque_rl_inference_node" 
-        pkg="hightorque_rl_inference" 
-        type="hightorque_rl_inference_node" 
+  <!-- 空跑与安全参数（参考 g1_deploy：默认以空跑模式启动，不发送任何执行器指令） -->
+  <arg name="config_file" default="$(find hightorque_rl_inference)/config_example.yaml"/>
+  <arg name="model_type" default="pi"/>
+  <arg name="dry_run" default="true"/>
+  <arg name="allow_real_output" default="true"/>
+  <arg name="auto_dry_run" default="false"/>
+  <arg name="reset_duration" default="3.0"/>
+  <arg name="enable_keyboard" default="true"/>
+  <arg name="monitor_topic_prefix" default="/hightorque_rl/monitor"/>
+
+  <node name="hightorque_rl_inference_node"
+        pkg="hightorque_rl_inference"
+        type="hightorque_rl_inference_node"
         output="screen">
-    
-    <!-- 可选：指定配置文件路径，默认使用 config_example.yaml -->
-    <!-- Optional: Specify config file path, defaults to config_example.yaml -->
-    <!-- <param name="config_file" value="$(find hightorque_rl_inference)/config_example.yaml"/> -->
-    
-    <!-- 目标机型：对齐 hightorque_rl_control_box (joy_control_pi.launch) -->
-    <param name="model_type" value="pi"/>
+    <param name="config_file" value="$(arg config_file)"/>
+    <param name="model_type" value="$(arg model_type)"/>
+    <param name="dry_run" value="$(arg dry_run)"/>
+    <param name="allow_real_output" value="$(arg allow_real_output)"/>
+    <param name="auto_dry_run" value="$(arg auto_dry_run)"/>
+    <param name="reset_duration" value="$(arg reset_duration)"/>
+    <param name="enable_keyboard" value="$(arg enable_keyboard)"/>
+    <param name="monitor_topic_prefix" value="$(arg monitor_topic_prefix)"/>
   </node>
 </launch>

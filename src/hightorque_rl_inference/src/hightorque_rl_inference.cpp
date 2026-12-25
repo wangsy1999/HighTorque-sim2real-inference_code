@@ -6,6 +6,17 @@
  * Aligned with Mini_Pi_RL_Baseline (Pai_ppo / Dec22_17-17-55_v1) and
  * hightorque_rl_control_box (Mini Pi 12-DoF, model_type = "pi").
  *
+ * Dry-run & joint monitor telemetry architecture inspired by wangsy1999/g1_deploy:
+ * - Starts in DRY-RUN mode by default (dry_run: true, output_enabled = false):
+ *   actuator command publishers (/<model_type>_all, /<model_type>_preset) are NOT
+ *   advertised until explicit handover (keyboard '9', joystick LT+RT+RB, or
+ *   ~/control_cmd "enable").
+ * - In dry-run, reset preview and RKNN policy inference still run live on measured
+ *   robot/IMU states, publishing preview targets exclusively to
+ *   /hightorque_rl/monitor/dry_run_target for inspection in the web joint monitor.
+ * - Enabling real output clears dry-run state back to NOT_READY and requires a fresh
+ *   reset from the measured pose before entering STANDBY/RUNNING.
+ *
  * Observation vector (47-dim single frame x 15 frame stack = 705-dim):
  * - [0-1]  : Gait phase [sin(2*pi*phase), cos(2*pi*phase)], cycle_time = 0.6 s
  * - [2-4]  : Scaled velocity commands [vx*2.0, vy*2.0, dyaw*1.0]
@@ -18,39 +29,20 @@
  * Joint order (matches Isaac Gym URDF and pi_pd_config.yaml):
  * [l_hip_pitch, l_hip_roll, l_thigh, l_calf, l_ankle_pitch, l_ankle_roll,
  *  r_hip_pitch, r_hip_roll, r_thigh, r_calf, r_ankle_pitch, r_ankle_roll]
- *
- * Note on hardware zero/direction:
- * LowlevelControllerNode (sim2real_master_node with pi_pd_config.yaml) already applies
- * map_index, direction, and urdf_offset [-0.25, 0, 0, 0.65, -0.40, 0, ...] between
- * physical motors and the robot-frame topics (/sim2real_master_node/rbt_state and /pi_all).
  */
 
 #include "hightorque_rl_inference/hightorque_rl_inference.h"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
-#include <atomic>
 #include <mutex>
-#include <sensor_msgs/Joy.h>
+#include <ros/package.h>
 #include <sstream>
 #include <yaml-cpp/yaml.h>
-#include <ros/package.h>
 
 namespace hightorque_rl_inference
 {
-
-    static std::atomic<bool> gJoyReady(false);
-    static sensor_msgs::Joy gJoyMsg;
-
-    /**
-     * @brief Joystick callback for capturing button inputs
-     *        手柄回调函数，用于捕获按钮输入
-     */
-    static void joyCallback(const sensor_msgs::Joy::ConstPtr& msg)
-    {
-        gJoyMsg = *msg;
-        gJoyReady.store(true);
-    }
 
     static unsigned char* loadData(FILE* fp, size_t ofst, size_t sz)
     {
@@ -99,6 +91,53 @@ namespace hightorque_rl_inference
         return data;
     }
 
+    static std::vector<std::string> defaultJointNames(int count)
+    {
+        static const std::vector<std::string> kMiniPiJoints = {
+            "l_hip_pitch", "l_hip_roll", "l_thigh", "l_calf", "l_ankle_pitch", "l_ankle_roll",
+            "r_hip_pitch", "r_hip_roll", "r_thigh", "r_calf", "r_ankle_pitch", "r_ankle_roll"
+        };
+        std::vector<std::string> names;
+        names.reserve(static_cast<size_t>(std::max(count, 0)));
+        for (int i = 0; i < count; ++i)
+        {
+            if (i < static_cast<int>(kMiniPiJoints.size()))
+            {
+                names.push_back(kMiniPiJoints[static_cast<size_t>(i)]);
+            }
+            else
+            {
+                names.push_back("joint_" + std::to_string(i));
+            }
+        }
+        return names;
+    }
+
+    const char* HighTorqueRLInference::stateToString(State state)
+    {
+        switch (state)
+        {
+            case NOT_READY: return "NOT_READY";
+            case RESETTING: return "RESETTING";
+            case STANDBY:   return "STANDBY";
+            case RUNNING:   return "RUNNING";
+        }
+        return "UNKNOWN";
+    }
+
+    double HighTorqueRLInference::smoothstep(double u)
+    {
+        if (u <= 0.0)
+        {
+            return 0.0;
+        }
+        if (u >= 1.0)
+        {
+            return 1.0;
+        }
+        return u * u * (3.0 - 2.0 * u);
+    }
+
     HighTorqueRLInference::HighTorqueRLInference(std::shared_ptr<ros::NodeHandle> nh)
         : nh_(nh), quit_(false), stateReceived_(false), imuReceived_(false)
     {
@@ -112,6 +151,15 @@ namespace hightorque_rl_inference
         rlCtrlFreq_ = 50.0;
         cycleTime_ = 0.6;
         clipObs_ = 18.0;
+        resetDuration_ = 3.0;
+        startupTimeout_ = 10.0;
+        stateTimeout_ = 0.5;
+        monitorTopicPrefix_ = "/hightorque_rl/monitor";
+
+        dryRun_ = true;
+        allowRealOutput_ = true;
+        autoDryRun_ = false;
+        enableKeyboard_ = true;
 
         cmdLinVelScale_ = 2.0;
         cmdAngVelScale_ = 1.0;
@@ -119,7 +167,7 @@ namespace hightorque_rl_inference
         rbtLinVelScale_ = 0.05;
         rbtAngVelScale_ = 1.0;
         actionScale_ = 0.25;
-        standbyActionScale_ = 0.05;
+        standbyActionScale_ = 0.0;
 
         cmdVelXMin_ = -0.30;
         cmdVelXMax_ = 0.60;
@@ -182,6 +230,20 @@ namespace hightorque_rl_inference
             {
                 // 兼容 hightorque_rl_control_box/walk/humanoidgym.yaml 的命名习惯（frequency 字段实际为周期秒数）
                 cycleTime_ = config["frequency"].as<double>();
+            }
+
+            resetDuration_ = config["reset_duration"].as<double>(resetDuration_);
+            startupTimeout_ = config["startup_timeout"].as<double>(startupTimeout_);
+            stateTimeout_ = config["state_timeout"].as<double>(stateTimeout_);
+            dryRun_ = config["dry_run"].as<bool>(dryRun_);
+            allowRealOutput_ = config["allow_real_output"].as<bool>(allowRealOutput_);
+            autoDryRun_ = config["auto_dry_run"].as<bool>(autoDryRun_);
+            enableKeyboard_ = config["enable_keyboard"].as<bool>(enableKeyboard_);
+            monitorTopicPrefix_ = config["monitor_topic_prefix"].as<std::string>(monitorTopicPrefix_);
+
+            if (config["joint_names"])
+            {
+                jointNames_ = config["joint_names"].as<std::vector<std::string>>();
             }
 
             cmdLinVelScale_ = config["cmd_lin_vel_scale"].as<double>(cmdLinVelScale_);
@@ -266,6 +328,20 @@ namespace hightorque_rl_inference
         nh_->getParam("actual_to_policy_map", actualToPolicyMap_);
         nh_->getParam("cycle_time", cycleTime_);
         nh_->getParam("cmd_joint_size", cmdJointSize_);
+        nh_->getParam("reset_duration", resetDuration_);
+        nh_->getParam("startup_timeout", startupTimeout_);
+        nh_->getParam("state_timeout", stateTimeout_);
+        nh_->getParam("dry_run", dryRun_);
+        nh_->getParam("allow_real_output", allowRealOutput_);
+        nh_->getParam("auto_dry_run", autoDryRun_);
+        nh_->getParam("enable_keyboard", enableKeyboard_);
+        nh_->getParam("monitor_topic_prefix", monitorTopicPrefix_);
+
+        if (!allowRealOutput_)
+        {
+            dryRun_ = true;
+        }
+        outputEnabled_ = (!dryRun_) && allowRealOutput_;
 
         if (policyName.empty() || policyName[0] != '/')
         {
@@ -281,6 +357,19 @@ namespace hightorque_rl_inference
             ROS_WARN("Invalid cycle_time %.4f, fallback to 0.6 s", cycleTime_);
             cycleTime_ = 0.6;
         }
+        if (resetDuration_ <= 1e-3)
+        {
+            ROS_WARN("Invalid reset_duration %.4f, fallback to 3.0 s", resetDuration_);
+            resetDuration_ = 3.0;
+        }
+        if (startupTimeout_ <= 0.1)
+        {
+            startupTimeout_ = 10.0;
+        }
+        if (stateTimeout_ <= 0.05)
+        {
+            stateTimeout_ = 0.5;
+        }
         if (cmdJointSize_ < numActions_)
         {
             cmdJointSize_ = numActions_;
@@ -292,6 +381,10 @@ namespace hightorque_rl_inference
             identityMap[i] = i;
         }
 
+        if (jointNames_.size() != static_cast<size_t>(numActions_))
+        {
+            jointNames_ = defaultJointNames(numActions_);
+        }
         if (defaultDofPos_.size() != static_cast<size_t>(numActions_))
         {
             defaultDofPos_.assign(numActions_, 0.0);
@@ -322,12 +415,18 @@ namespace hightorque_rl_inference
         ROS_INFO("  num_actions: %d", numActions_);
         ROS_INFO("  num_single_obs: %d, frame_stack: %d (total obs: %d)",
                  numSingleObs_, frameStack_, numSingleObs_ * frameStack_);
-        ROS_INFO("  rl_ctrl_freq: %.1f Hz, cycle_time: %.3f s", rlCtrlFreq_, cycleTime_);
+        ROS_INFO("  rl_ctrl_freq: %.1f Hz, cycle_time: %.3f s, reset_duration: %.2f s",
+                 rlCtrlFreq_, cycleTime_, resetDuration_);
         ROS_INFO("  obs_scales: cmd_lin=%.2f, cmd_ang=%.2f, dof_pos=%.2f, dof_vel=%.3f, ang_vel=%.2f",
                  cmdLinVelScale_, cmdAngVelScale_, rbtLinPosScale_, rbtLinVelScale_, rbtAngVelScale_);
         ROS_INFO("  action_scale: %.3f (standby: %.3f)", actionScale_, standbyActionScale_);
         ROS_INFO("  cmd_vel limits: x=[%.2f, %.2f], y=[%.2f, %.2f], yaw=[%.2f, %.2f]",
                  cmdVelXMin_, cmdVelXMax_, cmdVelYMin_, cmdVelYMax_, cmdVelYawMin_, cmdVelYawMax_);
+        ROS_INFO("  startup_mode: %s (allow_real_output=%s, auto_dry_run=%s)",
+                 outputEnabled_ ? "REAL_OUTPUT" : "DRY_RUN (output OFF)",
+                 allowRealOutput_ ? "true" : "false",
+                 autoDryRun_ ? "true" : "false");
+        ROS_INFO("  monitor_topic_prefix: %s", monitorTopicPrefix_.c_str());
         ROS_INFO("  policy_path: %s", policyPath_.c_str());
 
         robotJointPositions_ = Eigen::VectorXd::Zero(numActions_);
@@ -339,6 +438,9 @@ namespace hightorque_rl_inference
         baseAngVel_ = Eigen::Vector3d::Zero();
         command_ = Eigen::Vector3d::Zero();
         rawAction_ = Eigen::VectorXd::Zero(numActions_);
+
+        resetStartPos_.assign(numActions_, 0.0);
+        resetTargetPos_.assign(numActions_, 0.0);
 
         observations_ = Eigen::VectorXd::Zero(numSingleObs_);
         for (int i = 0; i < frameStack_; ++i)
@@ -353,7 +455,7 @@ namespace hightorque_rl_inference
 
     HighTorqueRLInference::~HighTorqueRLInference()
     {
-        quit_ = true;
+        quit_.store(true);
 #ifdef PLATFORM_ARM
         if (rknnInitialized_)
         {
@@ -375,32 +477,102 @@ namespace hightorque_rl_inference
         obsInput_.setZero();
     }
 
+    void HighTorqueRLInference::initActuatorPublishers()
+    {
+        if (actuatorPublishersInitialized_ || !allowRealOutput_)
+        {
+            return;
+        }
+        std::string topicName = "/" + modelType_ + "_all";
+        std::string presetTopic = "/" + modelType_ + "_preset";
+        jointCmdPub_ = nh_->advertise<sensor_msgs::JointState>(topicName, 1000);
+        presetPub_ = nh_->advertise<sensor_msgs::JointState>(presetTopic, 10);
+        actuatorPublishersInitialized_ = true;
+        ROS_INFO("Actuator publishers advertised: %s, %s", topicName.c_str(), presetTopic.c_str());
+    }
+
+    void HighTorqueRLInference::shutdownActuatorPublishers()
+    {
+        if (!actuatorPublishersInitialized_)
+        {
+            return;
+        }
+        jointCmdPub_.shutdown();
+        presetPub_.shutdown();
+        actuatorPublishersInitialized_ = false;
+        ROS_INFO("Actuator publishers shut down (dry-run isolation active).");
+    }
+
+    void HighTorqueRLInference::publishJointCommand(const sensor_msgs::JointState& msg)
+    {
+        if (!outputEnabled_ || !allowRealOutput_ || !actuatorPublishersInitialized_)
+        {
+            return;
+        }
+        for (double q : msg.position)
+        {
+            if (!std::isfinite(q))
+            {
+                ROS_ERROR_THROTTLE(1.0, "Refusing to publish non-finite joint command; disarming real output!");
+                disableRealOutput();
+                return;
+            }
+        }
+        jointCmdPub_.publish(msg);
+    }
+
+    void HighTorqueRLInference::publishPresetCommand(const sensor_msgs::JointState& msg)
+    {
+        if (!outputEnabled_ || !allowRealOutput_ || !actuatorPublishersInitialized_)
+        {
+            return;
+        }
+        presetPub_.publish(msg);
+    }
+
     bool HighTorqueRLInference::init()
     {
-        std::string topicName = "/" + modelType_ + "_all";
-        jointCmdPub_ = nh_->advertise<sensor_msgs::JointState>(topicName, 1000);
+        // 只读监控遥测发布器始终启动（不涉及执行器发布）
+        monitorPub_.init(*nh_, monitorTopicPrefix_, jointNames_);
 
-        std::string presetTopic = "/" + modelType_ + "_preset";
-        presetPub_ = nh_->advertise<sensor_msgs::JointState>(presetTopic, 10);
+        // 仅在显式关闭空跑启动（dry_run=false 且 allow_real_output=true）时才提前广告执行器话题；
+        // 默认空跑启动下，不创建任何执行器发布者，直到用户显式接管（键盘 9 / 手柄 LT+RT+RB / control_cmd enable）
+        if (outputEnabled_)
+        {
+            initActuatorPublishers();
+        }
+        else
+        {
+            ROS_INFO("DRY-RUN mode active: /%s_all and /%s_preset are NOT advertised.",
+                     modelType_.c_str(), modelType_.c_str());
+        }
 
-        ROS_INFO("Publishing joint commands to: %s (preset: %s)", topicName.c_str(), presetTopic.c_str());
-
-        robotStateSub_ = nh_->subscribe("/sim2real_master_node/rbt_state", 100, &HighTorqueRLInference::robotStateCallback, this);
-        motorStateSub_ = nh_->subscribe("/sim2real_master_node/mtr_state", 100, &HighTorqueRLInference::motorStateCallback, this);
+        robotStateSub_ = nh_->subscribe("/sim2real_master_node/rbt_state", 100,
+                                        &HighTorqueRLInference::robotStateCallback, this);
+        motorStateSub_ = nh_->subscribe("/sim2real_master_node/mtr_state", 100,
+                                        &HighTorqueRLInference::motorStateCallback, this);
         imuSub_ = nh_->subscribe("/imu/data", 100, &HighTorqueRLInference::imuCallback, this);
         cmdVelSub_ = nh_->subscribe("/cmd_vel", 50, &HighTorqueRLInference::cmdVelCallback, this);
+        controlCmdSub_ = nh_->subscribe("control_cmd", 10, &HighTorqueRLInference::controlCmdCallback, this);
 
-        std::string joy_topic = "/joy";
-        nh_->param<std::string>("joy_topic", joy_topic, joy_topic);
-        static ros::Subscriber joy_sub = nh_->subscribe(joy_topic, 10, joyCallback);
+        std::string joyTopic = "/joy";
+        nh_->param<std::string>("joy_topic", joyTopic, joyTopic);
+        nh_->param("joy_axis2", joyAxisLt_, joyAxisLt_);
+        nh_->param("joy_axis5", joyAxisRt_, joyAxisRt_);
+        nh_->param("joy_button_start", joyBtnStart_, joyBtnStart_);
+        nh_->param("joy_button_lb", joyBtnLb_, joyBtnLb_);
+        nh_->param("joy_button_rb", joyBtnRb_, joyBtnRb_);
+        nh_->param("joy_button_back", joyBtnBack_, joyBtnBack_);
+        joySub_ = nh_->subscribe(joyTopic, 10, &HighTorqueRLInference::joyCallback, this);
 
+        ROS_INFO("Waiting for robot state and IMU data (timeout=%.1f s)...", startupTimeout_);
         ros::Rate rate(100);
-        int timeout = 50;
-        while (ros::ok() && (!stateReceived_ || !imuReceived_) && timeout > 0)
+        int maxTicks = static_cast<int>(startupTimeout_ * 100.0);
+        while (ros::ok() && !quit_.load() && (!stateReceived_ || !imuReceived_) && maxTicks > 0)
         {
             ros::spinOnce();
             rate.sleep();
-            timeout--;
+            maxTicks--;
         }
         if (!stateReceived_ || !imuReceived_)
         {
@@ -606,7 +778,14 @@ namespace hightorque_rl_inference
         const float* outputData = static_cast<const float*>(rknnOutputs_[0].buf);
         for (int i = 0; i < numActions_; ++i)
         {
-            rawAction_[i] = static_cast<double>(std::clamp(outputData[i], clipActionsLower_[i], clipActionsUpper_[i]));
+            float val = outputData[i];
+            if (!std::isfinite(val))
+            {
+                ROS_ERROR_THROTTLE(1.0, "RKNN output[%d] is non-finite! Holding previous action.", i);
+                rknn_outputs_release(ctx_, ioNum_.n_output, rknnOutputs_);
+                return;
+            }
+            rawAction_[i] = static_cast<double>(std::clamp(val, clipActionsLower_[i], clipActionsUpper_[i]));
         }
 
         rknn_outputs_release(ctx_, ioNum_.n_output, rknnOutputs_);
@@ -648,6 +827,332 @@ namespace hightorque_rl_inference
         }
     }
 
+    bool HighTorqueRLInference::isSensorDataFresh(std::string& reason)
+    {
+        std::shared_lock<std::shared_timed_mutex> lk(mutex_);
+        if (!stateReceived_ || !imuReceived_ || lastStateTime_.isZero() || lastImuTime_.isZero())
+        {
+            reason = "waiting for initial rbt_state/imu";
+            return false;
+        }
+        ros::Time now = ros::Time::now();
+        double stateAge = (now - lastStateTime_).toSec();
+        double imuAge = (now - lastImuTime_).toSec();
+        if (stateAge > stateTimeout_)
+        {
+            std::ostringstream oss;
+            oss << "rbt_state stale (" << stateAge << " s > " << stateTimeout_ << " s)";
+            reason = oss.str();
+            return false;
+        }
+        if (imuAge > stateTimeout_)
+        {
+            std::ostringstream oss;
+            oss << "imu stale (" << imuAge << " s > " << stateTimeout_ << " s)";
+            reason = oss.str();
+            return false;
+        }
+        for (int i = 0; i < numActions_; ++i)
+        {
+            if (!std::isfinite(robotJointPositions_[i]) || !std::isfinite(robotJointVelocities_[i]))
+            {
+                reason = "non-finite joint state";
+                return false;
+            }
+        }
+        if (!baseAngVel_.allFinite() || !projectedGravity_.allFinite())
+        {
+            reason = "non-finite IMU state";
+            return false;
+        }
+        return true;
+    }
+
+    void HighTorqueRLInference::enableRealOutput()
+    {
+        if (!allowRealOutput_)
+        {
+            ROS_WARN("Real output handover rejected: allow_real_output=false (locked in dry-run).");
+            return;
+        }
+        if (outputEnabled_)
+        {
+            ROS_INFO("Real command output is already ENABLED.");
+            return;
+        }
+
+        std::string reason;
+        if (!isSensorDataFresh(reason))
+        {
+            ROS_ERROR("Cannot enable real output: %s", reason.c_str());
+            return;
+        }
+
+        // 与 g1_deploy 一致：接管时绝不沿用空跑目标，清除空跑状态并强制退回 NOT_READY，要求重新复位
+        currentState_ = NOT_READY;
+        command_.setZero();
+        resetHistory();
+
+        initActuatorPublishers();
+        outputEnabled_ = true;
+
+        ROS_WARN("Command output ENABLED (REAL). Dry-run preview cleared; state -> NOT_READY. "
+                 "Trigger reset (P / LT+RT+START / control_cmd 'reset') from measured pose before STANDBY/RUNNING.");
+    }
+
+    void HighTorqueRLInference::disableRealOutput()
+    {
+        currentState_ = NOT_READY;
+        command_.setZero();
+        resetHistory();
+        outputEnabled_ = false;
+        shutdownActuatorPublishers();
+        ROS_INFO("Command output DISABLED. Switched to DRY-RUN mode (state -> NOT_READY).");
+    }
+
+    void HighTorqueRLInference::beginReset()
+    {
+        command_.setZero();
+        resetHistory();
+
+        {
+            std::shared_lock<std::shared_timed_mutex> lk(mutex_);
+            for (int i = 0; i < numActions_; ++i)
+            {
+                resetStartPos_[static_cast<size_t>(i)] = robotJointPositions_[i];
+            }
+        }
+
+        resetTargetPos_.assign(static_cast<size_t>(numActions_), 0.0);
+        for (int i = 0; i < numActions_; ++i)
+        {
+            int rbtIdx = policyToRbtMap_[i];
+            if (rbtIdx >= 0 && rbtIdx < numActions_)
+            {
+                resetTargetPos_[static_cast<size_t>(rbtIdx)] = defaultDofPos_[i] * jointDirection_[i];
+            }
+        }
+
+        resetStartTime_ = ros::Time::now();
+        currentState_ = RESETTING;
+
+        if (outputEnabled_)
+        {
+            ROS_INFO("State transition -> RESETTING (REAL OUTPUT, %.2f s smoothstep interpolation on /%s_all).",
+                     resetDuration_, modelType_.c_str());
+        }
+        else
+        {
+            ROS_INFO("State transition -> RESETTING (DRY RUN preview, %.2f s smoothstep interpolation; no actuator commands published).",
+                     resetDuration_);
+        }
+    }
+
+    void HighTorqueRLInference::toggleRunning()
+    {
+        if (currentState_ == STANDBY)
+        {
+            if (outputEnabled_)
+            {
+                std::string reason;
+                if (!isSensorDataFresh(reason))
+                {
+                    ROS_ERROR("Cannot enter RUNNING: %s", reason.c_str());
+                    return;
+                }
+            }
+            resetHistory();
+            step_ = 0.0;
+            currentState_ = RUNNING;
+            ROS_INFO("State transition: STANDBY -> RUNNING (%s).",
+                     outputEnabled_ ? "REAL OUTPUT" : "DRY RUN");
+        }
+        else if (currentState_ == RUNNING)
+        {
+            currentState_ = STANDBY;
+            ROS_INFO("State transition: RUNNING -> STANDBY (%s).",
+                     outputEnabled_ ? "REAL OUTPUT" : "DRY RUN");
+        }
+        else
+        {
+            ROS_WARN("Policy requires completed reset (STANDBY). Current state: %s. "
+                     "Trigger reset first (P / LT+RT+START / control_cmd 'reset').",
+                     stateToString(currentState_));
+        }
+    }
+
+    void HighTorqueRLInference::handleKeyboardInput(char key)
+    {
+        if (key == 0)
+        {
+            return;
+        }
+        if (key == ' ')
+        {
+            ROS_INFO("Space pressed, stopping inference node...");
+            quit_.store(true);
+            return;
+        }
+        if (key == '9')
+        {
+            enableRealOutput();
+            return;
+        }
+        if (key == '0')
+        {
+            disableRealOutput();
+            return;
+        }
+        if (key == 'p' || key == 'P')
+        {
+            beginReset();
+            return;
+        }
+        if (key == 'r' || key == 'R')
+        {
+            toggleRunning();
+            return;
+        }
+
+        if (currentState_ == RUNNING)
+        {
+            bool velChanged = true;
+            switch (key)
+            {
+                case 'w': case 'W': command_[0] += 0.1; break;
+                case 's': case 'S': command_[0] -= 0.1; break;
+                case 'a': case 'A': command_[1] += 0.1; break;
+                case 'd': case 'D': command_[1] -= 0.1; break;
+                case 'q': case 'Q': command_[2] += 0.1; break;
+                case 'e': case 'E': command_[2] -= 0.1; break;
+                case 'x': case 'X': command_.setZero(); break;
+                default: velChanged = false; break;
+            }
+            if (velChanged)
+            {
+                command_[0] = std::clamp(command_[0], cmdVelXMin_, cmdVelXMax_);
+                command_[1] = std::clamp(command_[1], cmdVelYMin_, cmdVelYMax_);
+                command_[2] = std::clamp(command_[2], cmdVelYawMin_, cmdVelYawMax_);
+                ROS_INFO("Velocity command: vx=%.2f, vy=%.2f, dyaw=%.2f",
+                         command_[0], command_[1], command_[2]);
+            }
+        }
+    }
+
+    void HighTorqueRLInference::handleControlCommand(const std::string& rawCmd)
+    {
+        std::string cmd;
+        cmd.reserve(rawCmd.size());
+        for (unsigned char c : rawCmd)
+        {
+            if (!std::isspace(c))
+            {
+                cmd.push_back(static_cast<char>(std::tolower(c)));
+            }
+        }
+        if (cmd.empty())
+        {
+            return;
+        }
+
+        if (cmd == "enable" || cmd == "handover" || cmd == "real")
+        {
+            enableRealOutput();
+        }
+        else if (cmd == "disable" || cmd == "dry_run" || cmd == "dry")
+        {
+            disableRealOutput();
+        }
+        else if (cmd == "reset")
+        {
+            beginReset();
+        }
+        else if (cmd == "toggle")
+        {
+            toggleRunning();
+        }
+        else if (cmd == "run")
+        {
+            if (currentState_ == STANDBY)
+            {
+                toggleRunning();
+            }
+            else if (currentState_ != RUNNING)
+            {
+                ROS_WARN("control_cmd 'run' ignored in state %s (reset to STANDBY first).",
+                         stateToString(currentState_));
+            }
+        }
+        else if (cmd == "standby")
+        {
+            if (currentState_ == RUNNING)
+            {
+                toggleRunning();
+            }
+        }
+        else if (cmd == "stop" || cmd == "quit")
+        {
+            ROS_INFO("Received control_cmd '%s', stopping...", cmd.c_str());
+            quit_.store(true);
+        }
+        else
+        {
+            ROS_WARN("Unknown control_cmd '%s'. Supported: enable, disable, reset, run, standby, toggle, stop.",
+                     cmd.c_str());
+        }
+    }
+
+    void HighTorqueRLInference::handleJoyInput(ros::Time& lastTrigger)
+    {
+        if (!joyReady_)
+        {
+            return;
+        }
+
+        bool ltPressed = (joyAxisLt_ >= 0 && joyAxisLt_ < static_cast<int>(joyMsg_.axes.size())) &&
+                         (std::abs(joyMsg_.axes[static_cast<size_t>(joyAxisLt_)]) > 0.8);
+        bool rtPressed = (joyAxisRt_ >= 0 && joyAxisRt_ < static_cast<int>(joyMsg_.axes.size())) &&
+                         (std::abs(joyMsg_.axes[static_cast<size_t>(joyAxisRt_)]) > 0.8);
+        bool startPressed = (joyBtnStart_ >= 0 && joyBtnStart_ < static_cast<int>(joyMsg_.buttons.size())) &&
+                            (joyMsg_.buttons[static_cast<size_t>(joyBtnStart_)] == 1);
+        bool lbPressed = (joyBtnLb_ >= 0 && joyBtnLb_ < static_cast<int>(joyMsg_.buttons.size())) &&
+                         (joyMsg_.buttons[static_cast<size_t>(joyBtnLb_)] == 1);
+        bool rbPressed = (joyBtnRb_ >= 0 && joyBtnRb_ < static_cast<int>(joyMsg_.buttons.size())) &&
+                         (joyMsg_.buttons[static_cast<size_t>(joyBtnRb_)] == 1);
+        bool backPressed = (joyBtnBack_ >= 0 && joyBtnBack_ < static_cast<int>(joyMsg_.buttons.size())) &&
+                           (joyMsg_.buttons[static_cast<size_t>(joyBtnBack_)] == 1);
+
+        if ((ros::Time::now() - lastTrigger).toSec() <= 1.0)
+        {
+            return;
+        }
+
+        if (ltPressed && rtPressed && backPressed)
+        {
+            lastTrigger = ros::Time::now();
+            disableRealOutput();
+            return;
+        }
+        if (ltPressed && rtPressed && rbPressed)
+        {
+            lastTrigger = ros::Time::now();
+            enableRealOutput();
+            return;
+        }
+        if (ltPressed && rtPressed && startPressed)
+        {
+            lastTrigger = ros::Time::now();
+            beginReset();
+            return;
+        }
+        if (ltPressed && rtPressed && lbPressed)
+        {
+            lastTrigger = ros::Time::now();
+            toggleRunning();
+            return;
+        }
+    }
+
     void HighTorqueRLInference::robotStateCallback(const sensor_msgs::JointState::ConstPtr& msg)
     {
         if (msg->position.size() < static_cast<size_t>(numActions_))
@@ -655,15 +1160,29 @@ namespace hightorque_rl_inference
             return;
         }
 
+        for (int i = 0; i < numActions_; ++i)
+        {
+            if (!std::isfinite(msg->position[static_cast<size_t>(i)]))
+            {
+                return;
+            }
+            if (msg->velocity.size() >= static_cast<size_t>(numActions_) &&
+                !std::isfinite(msg->velocity[static_cast<size_t>(i)]))
+            {
+                return;
+            }
+        }
+
         std::unique_lock<std::shared_timed_mutex> lk(mutex_);
         for (int i = 0; i < numActions_; ++i)
         {
-            robotJointPositions_[i] = msg->position[i];
+            robotJointPositions_[i] = msg->position[static_cast<size_t>(i)];
             if (msg->velocity.size() >= static_cast<size_t>(numActions_))
             {
-                robotJointVelocities_[i] = msg->velocity[i];
+                robotJointVelocities_[i] = msg->velocity[static_cast<size_t>(i)];
             }
         }
+        lastStateTime_ = ros::Time::now();
 
         if (!stateReceived_)
         {
@@ -684,10 +1203,10 @@ namespace hightorque_rl_inference
             int policyIdx = actualToPolicyMap_[i];
             if (policyIdx >= 0 && policyIdx < numActions_)
             {
-                motorJointPositions_[policyIdx] = msg->position[i] * motorDirection_[i];
+                motorJointPositions_[policyIdx] = msg->position[static_cast<size_t>(i)] * motorDirection_[i];
                 if (msg->velocity.size() >= static_cast<size_t>(numActions_))
                 {
-                    motorJointVelocities_[policyIdx] = msg->velocity[i] * motorDirection_[i];
+                    motorJointVelocities_[policyIdx] = msg->velocity[static_cast<size_t>(i)] * motorDirection_[i];
                 }
             }
         }
@@ -700,6 +1219,14 @@ namespace hightorque_rl_inference
 
     void HighTorqueRLInference::imuCallback(const sensor_msgs::Imu::ConstPtr& msg)
     {
+        if (!std::isfinite(msg->orientation.x) || !std::isfinite(msg->orientation.y) ||
+            !std::isfinite(msg->orientation.z) || !std::isfinite(msg->orientation.w) ||
+            !std::isfinite(msg->angular_velocity.x) || !std::isfinite(msg->angular_velocity.y) ||
+            !std::isfinite(msg->angular_velocity.z))
+        {
+            return;
+        }
+
         std::unique_lock<std::shared_timed_mutex> lk(mutex_);
         quat_.x() = msg->orientation.x;
         quat_.y() = msg->orientation.y;
@@ -710,6 +1237,7 @@ namespace hightorque_rl_inference
         baseAngVel_[0] = msg->angular_velocity.x;
         baseAngVel_[1] = msg->angular_velocity.y;
         baseAngVel_[2] = msg->angular_velocity.z;
+        lastImuTime_ = ros::Time::now();
         if (!imuReceived_)
         {
             imuReceived_ = true;
@@ -718,78 +1246,90 @@ namespace hightorque_rl_inference
 
     void HighTorqueRLInference::cmdVelCallback(const geometry_msgs::Twist::ConstPtr& msg)
     {
+        if (!std::isfinite(msg->linear.x) || !std::isfinite(msg->linear.y) || !std::isfinite(msg->angular.z))
+        {
+            return;
+        }
         command_[0] = std::clamp(msg->linear.x, cmdVelXMin_, cmdVelXMax_);
         command_[1] = std::clamp(msg->linear.y, cmdVelYMin_, cmdVelYMax_);
         command_[2] = std::clamp(msg->angular.z, cmdVelYawMin_, cmdVelYawMax_);
     }
 
+    void HighTorqueRLInference::joyCallback(const sensor_msgs::Joy::ConstPtr& msg)
+    {
+        joyMsg_ = *msg;
+        joyReady_ = true;
+    }
+
+    void HighTorqueRLInference::controlCmdCallback(const std_msgs::String::ConstPtr& msg)
+    {
+        pendingControlCmds_.push_back(msg->data);
+    }
+
     void HighTorqueRLInference::run()
     {
-        ros::Rate rate(rlCtrlFreq_);
-        static ros::Time lastTrigger(0);
+        std::unique_ptr<KeyboardInput> keyboard;
+        if (enableKeyboard_)
+        {
+            keyboard = std::make_unique<KeyboardInput>();
+        }
 
-        while (ros::ok() && !quit_)
+        ROS_INFO("Ready. Mode: %s | State: NOT_READY",
+                 outputEnabled_ ? "REAL OUTPUT" : "DRY RUN (output OFF)");
+        ROS_INFO("  Joystick : LT+RT+RB=enable real output, LT+RT+BACK=disarm to dry-run, "
+                 "LT+RT+START=reset->STANDBY, LT+RT+LB=STANDBY<->RUNNING");
+        if (keyboard && keyboard->isActive())
+        {
+            ROS_INFO("  Keyboard : 9=enable real output, 0=disarm to dry-run, P=reset->STANDBY, "
+                     "R=STANDBY<->RUNNING, W/S/A/D/Q/E/X=cmd_vel, Space=exit");
+            ROS_INFO("  Dry seq  : P -> wait -> R (no 9). Real seq: 9 -> P -> wait -> R.");
+        }
+        else
+        {
+            ROS_INFO("  Topic cmd: rostopic pub -1 %s/control_cmd std_msgs/String \"data: 'reset'\" "
+                     "(enable|disable|reset|run|standby|toggle|stop)",
+                     nh_->getNamespace().c_str());
+        }
+
+        if (!outputEnabled_ && autoDryRun_)
+        {
+            ROS_INFO("auto_dry_run=true: starting automatic dry-run reset preview...");
+            beginReset();
+        }
+
+        ros::Rate rate(rlCtrlFreq_);
+        ros::Time lastTrigger(0);
+        std::vector<double> targetPositions(static_cast<size_t>(numActions_), 0.0);
+
+        while (ros::ok() && !quit_.load())
         {
             ros::spinOnce();
 
-            if (gJoyReady.load())
+            if (keyboard)
             {
-                int axis2 = 2, axis5 = 5, btn_start = 7, btn_lb = 4;
-                nh_->param("joy_axis2", axis2, axis2);
-                nh_->param("joy_axis5", axis5, axis5);
-                nh_->param("joy_button_start", btn_start, btn_start);
-                nh_->param("joy_button_lb", btn_lb, btn_lb);
-
-                bool ltPressed = (axis2 >= 0 && axis2 < (int)gJoyMsg.axes.size()) && (std::abs(gJoyMsg.axes[axis2]) > 0.8);
-                bool rtPressed = (axis5 >= 0 && axis5 < (int)gJoyMsg.axes.size()) && (std::abs(gJoyMsg.axes[axis5]) > 0.8);
-                bool startPressed = (btn_start >= 0 && btn_start < (int)gJoyMsg.buttons.size()) && (gJoyMsg.buttons[btn_start] == 1);
-                bool lbPressed = (btn_lb >= 0 && btn_lb < (int)gJoyMsg.buttons.size()) && (gJoyMsg.buttons[btn_lb] == 1);
-
-                bool triggerReset = ltPressed && rtPressed && startPressed;
-                bool triggerToggle = ltPressed && rtPressed && lbPressed;
-
-                // LT+RT+START: 从 NOT_READY 进入 RL 模式（STANDBY）
-                if (triggerReset && (ros::Time::now() - lastTrigger).toSec() > 1.0)
+                char key = keyboard->readKey();
+                if (key != 0)
                 {
-                    if (currentState_ == NOT_READY)
-                    {
-                        lastTrigger = ros::Time::now();
-
-                        double reset_duration = 2.0;
-                        nh_->param("reset_duration", reset_duration, reset_duration);
-
-                        sensor_msgs::JointState preset;
-                        preset.header.frame_id = "zero";
-                        preset.header.stamp.fromSec(reset_duration);
-
-                        presetPub_.publish(preset);
-                        ros::Duration(reset_duration).sleep();
-                        resetHistory();
-                        currentState_ = STANDBY;
-                        ROS_INFO("State transition: NOT_READY -> STANDBY");
-                    }
-                }
-
-                if (triggerToggle && (ros::Time::now() - lastTrigger).toSec() > 1.0)
-                {
-                    if (currentState_ == STANDBY || currentState_ == RUNNING)
-                    {
-                        lastTrigger = ros::Time::now();
-
-                        if (currentState_ == STANDBY)
-                        {
-                            step_ = 0.0;
-                            currentState_ = RUNNING;
-                            ROS_INFO("State transition: STANDBY -> RUNNING");
-                        }
-                        else if (currentState_ == RUNNING)
-                        {
-                            currentState_ = STANDBY;
-                            ROS_INFO("State transition: RUNNING -> STANDBY");
-                        }
-                    }
+                    handleKeyboardInput(key);
                 }
             }
+
+            while (!pendingControlCmds_.empty())
+            {
+                std::string cmd = pendingControlCmds_.front();
+                pendingControlCmds_.pop_front();
+                handleControlCommand(cmd);
+            }
+
+            handleJoyInput(lastTrigger);
+
+            if (quit_.load())
+            {
+                break;
+            }
+
+            // 每周期发布控制端使能与状态遥测，供只读关节监控页判断 ON / OFF · 空跑
+            monitorPub_.publishEnable(outputEnabled_, stateToString(currentState_), command_);
 
             if (currentState_ == NOT_READY)
             {
@@ -797,15 +1337,118 @@ namespace hightorque_rl_inference
                 continue;
             }
 
+            if (currentState_ == RESETTING)
+            {
+                double elapsed = (ros::Time::now() - resetStartTime_).toSec();
+                double u = std::clamp(elapsed / resetDuration_, 0.0, 1.0);
+                double blend = smoothstep(u);
+
+                sensor_msgs::JointState msg;
+                msg.header.stamp = ros::Time(0);
+                msg.position.assign(static_cast<size_t>(cmdJointSize_), 0.0);
+                bool allFinite = true;
+
+                for (int i = 0; i < numActions_; ++i)
+                {
+                    size_t idx = static_cast<size_t>(i);
+                    double q = resetStartPos_[idx] + blend * (resetTargetPos_[idx] - resetStartPos_[idx]);
+                    if (!std::isfinite(q))
+                    {
+                        allFinite = false;
+                        break;
+                    }
+                    targetPositions[idx] = q;
+                    if (i < cmdJointSize_)
+                    {
+                        msg.position[idx] = q;
+                    }
+                }
+
+                if (!allFinite)
+                {
+                    ROS_ERROR_THROTTLE(1.0, "Reset interpolation produced non-finite value; aborting reset.");
+                    if (outputEnabled_)
+                    {
+                        disableRealOutput();
+                    }
+                    else
+                    {
+                        currentState_ = NOT_READY;
+                    }
+                    rate.sleep();
+                    continue;
+                }
+
+                if (outputEnabled_)
+                {
+                    monitorPub_.publishTarget(targetPositions, stateToString(currentState_));
+                    publishJointCommand(msg);
+                }
+                else
+                {
+                    monitorPub_.publishPreview(targetPositions, stateToString(currentState_));
+                }
+
+                if (u >= 1.0)
+                {
+                    resetHistory();
+                    currentState_ = STANDBY;
+                    ROS_INFO("Reset interpolation complete (%.2f s). State transition: RESETTING -> STANDBY (%s).",
+                             resetDuration_, outputEnabled_ ? "REAL OUTPUT" : "DRY RUN");
+                    if (!outputEnabled_ && autoDryRun_)
+                    {
+                        step_ = 0.0;
+                        currentState_ = RUNNING;
+                        ROS_INFO("auto_dry_run=true: State transition: STANDBY -> RUNNING (DRY RUN).");
+                    }
+                }
+
+                rate.sleep();
+                continue;
+            }
+
+            // STANDBY 且 standbyActionScale_ <= 0 时保持复位目标位姿（与 g1_deploy holding 行为一致，无缝衔接复位终点）
+            if (currentState_ == STANDBY && standbyActionScale_ <= 0.0)
+            {
+                sensor_msgs::JointState msg;
+                msg.header.stamp = ros::Time(0);
+                msg.position.assign(static_cast<size_t>(cmdJointSize_), 0.0);
+                for (int i = 0; i < numActions_; ++i)
+                {
+                    size_t idx = static_cast<size_t>(i);
+                    targetPositions[idx] = resetTargetPos_[idx];
+                    if (i < cmdJointSize_)
+                    {
+                        msg.position[idx] = resetTargetPos_[idx];
+                    }
+                }
+
+                if (outputEnabled_)
+                {
+                    monitorPub_.publishTarget(targetPositions, stateToString(currentState_));
+                    publishJointCommand(msg);
+                }
+                else
+                {
+                    monitorPub_.publishPreview(targetPositions, stateToString(currentState_));
+                }
+
+                rate.sleep();
+                continue;
+            }
+
+            // STANDBY 或 RUNNING：执行观测构建与 RKNN 策略推理
             updateObservation();
             updateAction();
 
             sensor_msgs::JointState msg;
             msg.header.stamp = ros::Time(0);
-            msg.position.assign(cmdJointSize_, 0.0);
+            msg.position.assign(static_cast<size_t>(cmdJointSize_), 0.0);
+            std::fill(targetPositions.begin(), targetPositions.end(), 0.0);
 
             // RUNNING 使用训练 action_scale (0.25)，STANDBY 使用保守缩放 standbyActionScale_ (0.05)
             double scale = (currentState_ == RUNNING) ? actionScale_ : standbyActionScale_;
+            bool allFinite = true;
 
             for (int i = 0; i < numActions_; ++i)
             {
@@ -815,15 +1458,53 @@ namespace hightorque_rl_inference
                                      static_cast<double>(clipOutputLower_[i]),
                                      static_cast<double>(clipOutputUpper_[i]));
                 int rbtIdx = policyToRbtMap_[i];
+                double rbtTarget = targetQ * jointDirection_[i];
+                if (!std::isfinite(rbtTarget))
+                {
+                    allFinite = false;
+                    break;
+                }
+                if (rbtIdx >= 0 && rbtIdx < numActions_)
+                {
+                    targetPositions[static_cast<size_t>(rbtIdx)] = rbtTarget;
+                }
                 if (rbtIdx >= 0 && rbtIdx < cmdJointSize_)
                 {
-                    msg.position[rbtIdx] = targetQ * jointDirection_[i];
+                    msg.position[static_cast<size_t>(rbtIdx)] = rbtTarget;
                 }
             }
 
-            jointCmdPub_.publish(msg);
+            if (!allFinite)
+            {
+                ROS_ERROR_THROTTLE(1.0, "Computed target contains non-finite value; skipping cycle.");
+                if (outputEnabled_)
+                {
+                    disableRealOutput();
+                }
+                rate.sleep();
+                continue;
+            }
+
+            if (outputEnabled_)
+            {
+                monitorPub_.publishTarget(targetPositions, stateToString(currentState_));
+                publishJointCommand(msg);
+            }
+            else
+            {
+                monitorPub_.publishPreview(targetPositions, stateToString(currentState_));
+            }
+
             rate.sleep();
         }
+
+        // 退出前向监控发布关闭状态，并释放真实执行器发布者
+        if (ros::ok())
+        {
+            monitorPub_.publishEnable(false, "STOPPED", Eigen::Vector3d::Zero());
+            ros::spinOnce();
+        }
+        shutdownActuatorPublishers();
     }
 
 } // namespace hightorque_rl_inference
