@@ -46,11 +46,12 @@
     </node>
   </group>
 
-  <!-- 启动独立直驱 RL 推理节点 -->
+  <!-- 启动独立直驱 RL 推理节点（required=true：按 Space/stop 退出时自动一并关闭 IMU/手柄节点） -->
   <node name="hightorque_rl_inference_node"
         pkg="hightorque_rl_inference"
         type="hightorque_rl_inference_node"
-        output="screen">
+        output="screen"
+        required="true">
     <param name="config_file" value="$(arg config_file)"/>
     <param name="dry_run" value="$(arg dry_run)"/>
     <param name="allow_real_output" value="$(arg allow_real_output)"/>

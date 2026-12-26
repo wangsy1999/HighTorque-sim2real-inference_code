@@ -44,6 +44,7 @@ namespace hightorque_rl_inference
             bool init();
             void run();
             void stop();
+            void requestStop() { quit_.store(true); }
 
         private:
             enum State

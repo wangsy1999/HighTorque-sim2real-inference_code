@@ -35,6 +35,14 @@ include_directories(
   ${YAMLCPP_INCLUDE_DIRS}
 )
 
+foreach(_catkin_inc ${catkin_INCLUDE_DIRS})
+  foreach(_lively_sub "livelybot_serial" "livelybot_serial/crc" "livelybot_serial/hardware")
+    if(IS_DIRECTORY "${_catkin_inc}/${_lively_sub}")
+      include_directories("${_catkin_inc}/${_lively_sub}")
+    endif()
+  endforeach()
+endforeach()
+
 add_definitions(-DPLATFORM_ARM)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include/rknn)
 link_directories(${CMAKE_CURRENT_SOURCE_DIR}/lib)

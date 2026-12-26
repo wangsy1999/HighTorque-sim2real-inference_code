@@ -689,6 +689,11 @@ namespace hightorque_rl_inference
     void HighTorqueRLInference::pdControlLoop()
     {
         ros::Rate pdRate(pdCtrlFreq_);
+        DirectMotorMode prevMode = DIRECT_RELAXED;
+        ros::Time activeRampStart(0);
+        constexpr double kKpRampDurationSec = 0.35;
+        constexpr double kHardwarePosLimitRad = 3.14;
+
         while (ros::ok() && !quit_.load())
         {
             bool motorFault = false;
@@ -753,6 +758,14 @@ namespace hightorque_rl_inference
 
             if (mode == DIRECT_ACTIVE)
             {
+                if (prevMode != DIRECT_ACTIVE)
+                {
+                    activeRampStart = ros::Time::now();
+                }
+                double kpScale = std::clamp(
+                    (ros::Time::now() - activeRampStart).toSec() / kKpRampDurationSec,
+                    0.0, 1.0);
+
                 Eigen::VectorXd rbtTarget(numActions_);
                 {
                     std::lock_guard<std::mutex> tlk(targetMutex_);
@@ -762,14 +775,17 @@ namespace hightorque_rl_inference
                 for (int i = 0; i < numActions_; ++i)
                 {
                     int mIdx = actualToPolicyMap_[i];
+                    // 仅做底层硬件安全限幅（对齐 pi_pd_config.yaml [-3.14, 3.14]）；
+                    // 较窄的 clip_output_lower/upper 仅约束 RL 策略输出（在 run() 中执行），
+                    // 避免坐姿/折叠姿态下按 9->P 复位首帧被硬裁剪引发关节突变。
                     double clampedRbt = std::clamp(rbtTarget[i],
-                                                   static_cast<double>(clipOutputLower_[i]),
-                                                   static_cast<double>(clipOutputUpper_[i]));
+                                                   -kHardwarePosLimitRad,
+                                                   kHardwarePosLimitRad);
                     // 机器人关节角 -> 电机角（与 libsim2real rbt2mtr_map 完全一致）
                     float mtrPos = static_cast<float>((clampedRbt + urdfOffset_[i]) * motorDirection_[i]);
                     rb_->Motors[mIdx]->pos_vel_tqe_kp_kd(
                         mtrPos, 0.0f, 0.0f,
-                        static_cast<float>(kp_[i]),
+                        static_cast<float>(kp_[i] * kpScale),
                         static_cast<float>(kd_[i]));
                 }
                 rb_->motor_send_2();
@@ -792,6 +808,7 @@ namespace hightorque_rl_inference
                 rb_->send_get_motor_state_cmd();
             }
 
+            prevMode = mode;
             pdRate.sleep();
         }
     }
@@ -1188,16 +1205,26 @@ namespace hightorque_rl_inference
             int rbtIdx = policyToRbtMap_[i];
             if (rbtIdx >= 0 && rbtIdx < numActions_)
             {
-                resetTargetPos_[static_cast<size_t>(rbtIdx)] = defaultDofPos_[i] * jointDirection_[i];
+                double tgt = defaultDofPos_[i] * jointDirection_[i];
+                resetTargetPos_[static_cast<size_t>(rbtIdx)] = std::clamp(
+                    tgt,
+                    static_cast<double>(clipOutputLower_[rbtIdx]),
+                    static_cast<double>(clipOutputUpper_[rbtIdx]));
             }
         }
 
         // 计算最大关节位移，限制 smoothstep 峰值速度（1.5 * delta / T）不超过 maxResetSpeed_
         double maxDelta = 0.0;
+        int maxDeltaIdx = 0;
         for (int i = 0; i < numActions_; ++i)
         {
             size_t idx = static_cast<size_t>(i);
-            maxDelta = std::max(maxDelta, std::abs(resetTargetPos_[idx] - resetStartPos_[idx]));
+            double delta = std::abs(resetTargetPos_[idx] - resetStartPos_[idx]);
+            if (delta > maxDelta)
+            {
+                maxDelta = delta;
+                maxDeltaIdx = i;
+            }
         }
         double minDurationBySpeed = (maxResetSpeed_ > 1e-3) ? (1.5 * maxDelta / maxResetSpeed_) : 0.0;
         effectiveResetDuration_ = std::max(resetDuration_, minDurationBySpeed);
@@ -1205,17 +1232,22 @@ namespace hightorque_rl_inference
         resetStartTime_ = ros::Time::now();
         currentState_ = RESETTING;
 
+        const char* maxJointName = (maxDeltaIdx < static_cast<int>(jointNames_.size()))
+                                       ? jointNames_[static_cast<size_t>(maxDeltaIdx)].c_str()
+                                       : "unknown";
         if (outputEnabled_)
         {
-            // 起始目标严格对齐当前实测位置，再激活 PD 线程，避免首帧跳变
+            // 起始目标严格对齐当前实测位置，再激活 PD 线程（首 0.35s 平滑拉升 kp），避免首帧跳变
             setDirectMotorTarget(resetStartPos_);
-            ROS_INFO("State transition -> RESETTING (REAL OUTPUT, %.2f s smoothstep, max_delta=%.3f rad).",
-                     effectiveResetDuration_, maxDelta);
+            ROS_INFO("State transition -> RESETTING (REAL OUTPUT, %.2f s smoothstep, max_delta=%.3f rad on %s: %.3f -> %.3f).",
+                     effectiveResetDuration_, maxDelta, maxJointName,
+                     resetStartPos_[static_cast<size_t>(maxDeltaIdx)],
+                     resetTargetPos_[static_cast<size_t>(maxDeltaIdx)]);
         }
         else
         {
-            ROS_INFO("State transition -> RESETTING (DRY RUN preview, %.2f s smoothstep interpolation; motors stay RELAXED).",
-                     effectiveResetDuration_);
+            ROS_INFO("State transition -> RESETTING (DRY RUN preview, %.2f s smoothstep, max_delta=%.3f rad on %s; motors stay RELAXED).",
+                     effectiveResetDuration_, maxDelta, maxJointName);
         }
     }
 
