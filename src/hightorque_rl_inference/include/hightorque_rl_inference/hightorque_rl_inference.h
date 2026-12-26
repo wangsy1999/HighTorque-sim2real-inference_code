@@ -107,12 +107,17 @@ namespace hightorque_rl_inference
             ros::Subscriber controlCmdSub_;
 
             std::string policyPath_;
+            std::string historyOrder_;
             std::string monitorTopicPrefix_;
             std::string rbtStateTopic_;
             std::vector<std::string> jointNames_;
             int numActions_;
             int numSingleObs_;
             int frameStack_;
+            bool useGaitPhase_{true};
+            bool historyBackfill_{true};
+            bool histInitialized_{false};
+            std::vector<int> obsTermDims_;
             double rlCtrlFreq_;
             double pdCtrlFreq_;
             double cycleTime_;
@@ -196,9 +201,9 @@ namespace hightorque_rl_inference
             // rawAction_ 保存未乘 actionScale_ 的策略原始输出（供下一帧 obs[29:41] 使用）
             Eigen::VectorXd rawAction_;
 
-            // 策略默认关节角（训练 default_joint_angles，Mini Pi 为全 0）
+            // 策略默认关节角（训练 init_state.joint_pos，Mini Pi 为全 0）
             std::vector<double> defaultDofPos_;
-            // 策略顺序到机器人关节序的映射与方向（Mini Pi 下默认为 0..11 与全 +1）
+            // 策略关节序（IsaacLab PhysX BFS 交错序）到机器人关节序（L_0..5, R_0..5）的映射与方向
             std::vector<int> policyToRbtMap_;
             std::vector<int> jointDirection_;
 

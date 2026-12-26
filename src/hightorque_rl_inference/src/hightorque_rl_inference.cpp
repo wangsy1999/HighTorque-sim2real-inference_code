@@ -3,7 +3,7 @@
  * @brief HighTorque RL Inference Package - Main implementation
  *        高擎机电强化学习推理功能包 - 主实现文件
  *
- * Aligned with Mini_Pi_RL_Baseline (Pai_ppo / Dec22_17-17-55_v1) and Mini Pi 12-DoF.
+ * Aligned with Isaac Lab MiniPi-12dof-Velocity (rsl_rl/mini_pi_locomotion) and Mini Pi 12-DoF.
  *
  * Direct SDK standalone architecture (via livelybot_serial::robot, NO hightorque_rl_control_box):
  * - Directly interfaces with the 12 motors through livelybot_serial::robot in a
@@ -16,14 +16,19 @@
  * - Disarming, tilt/fault protection, or SIGINT/SIGTERM immediately applies damping
  *   protection (kp=0, kd=protect_kd) before relaxing/stopping motors.
  *
- * Observation vector (47-dim single frame x 15 frame stack = 705-dim):
- * - [0-1]  : Gait phase [sin(2*pi*phase), cos(2*pi*phase)], cycle_time = 0.6 s
- * - [2-4]  : Scaled velocity commands [vx*2.0, vy*2.0, dyaw*1.0]
- * - [5-16] : Joint positions (q - default_dof_pos) * 1.0 (12 DoF)
- * - [17-28]: Joint velocities dq * 0.05 (12 DoF)
- * - [29-40]: Previous raw actions clipped to [-18, 18] (12 DoF)
- * - [41-43]: Base angular velocity * 1.0 (3-axis)
- * - [44-46]: Projected gravity in body frame: q.conjugate() * [0, 0, -1] (3-axis)
+ * Single-step observation terms (47-dim with gait_phase, or 45-dim without):
+ * - [0-2]  : base_ang_vel * 0.2 (3-axis)
+ * - [3-5]  : projected_gravity in body frame: q.conjugate() * [0, 0, -1] (3-axis)
+ * - [6-8]  : velocity_commands [vx*1.0, vy*1.0, dyaw*1.0] (3-axis)
+ * - [9-20] : joint_pos_rel (q - default_dof_pos) * 1.0 in PhysX BFS policy order (12 DoF)
+ * - [21-32]: joint_vel_rel dq * 0.05 in PhysX BFS policy order (12 DoF)
+ * - [33-44]: last_action raw previous policy output in PhysX BFS policy order (12 DoF)
+ * - [45-46]: gait_phase [sin(2*pi*phase), cos(2*pi*phase)], period = 0.6 s (optional)
+ *
+ * History stacking (`history_order: "term"`, `frame_stack: 5` -> 235-dim):
+ * - Matches Isaac Lab ObservationManager (`history_length=5, flatten_history_dim=True,
+ *   history_order="term"`): each term keeps an oldest-to-newest 5-step window (first-step
+ *   backfilled after reset), flattened independently and concatenated in term order.
  */
 
 #include "hightorque_rl_inference/hightorque_rl_inference.h"
@@ -139,14 +144,18 @@ namespace hightorque_rl_inference
     {
         ROS_INFO("=== Loading configuration from YAML ===");
 
-        // 默认值对齐 Mini_Pi_RL_Baseline (Pai_ppo / Dec22_17-17-55_v1) 与 Mini Pi (12-DoF)
+        // 默认值对齐 Isaac Lab MiniPi-12dof-Velocity (rsl_rl/mini_pi_locomotion) 与 Mini Pi (12-DoF)
         numActions_ = 12;
+        useGaitPhase_ = true;
         numSingleObs_ = 47;
-        frameStack_ = 15;
+        frameStack_ = 5;
+        historyOrder_ = "term";
+        historyBackfill_ = true;
+        histInitialized_ = false;
         rlCtrlFreq_ = 50.0;
         pdCtrlFreq_ = 500.0;
         cycleTime_ = 0.6;
-        clipObs_ = 18.0;
+        clipObs_ = 0.0;
         resetDuration_ = 3.0;
         effectiveResetDuration_ = 3.0;
         maxResetSpeed_ = 0.50;
@@ -160,22 +169,23 @@ namespace hightorque_rl_inference
         autoDryRun_ = false;
         enableKeyboard_ = true;
 
-        kp_ = {60.0, 48.0, 36.0, 60.0, 48.0, 24.0,
-               60.0, 48.0, 36.0, 60.0, 48.0, 24.0};
-        kd_ = {0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
-               0.5, 0.5, 0.5, 0.5, 0.5, 0.5};
+        // 机器人关节序 PD 增益（对齐 MiniPi-12dof-Velocity env.yaml actuators）
+        kp_ = {50.0, 40.0, 30.0, 50.0, 40.0, 20.0,
+               50.0, 40.0, 30.0, 50.0, 40.0, 20.0};
+        kd_ = {1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+               1.0, 1.0, 1.0, 1.0, 1.0, 1.0};
         protectKd_ = 1.0;
         tiltProtectEnable_ = true;
-        maxTiltRad_ = 0.90;
+        maxTiltRad_ = 0.80;
         faultProtectEnable_ = false;
         joyVelEnable_ = true;
         publishRbtState_ = true;
 
-        cmdLinVelScale_ = 2.0;
+        cmdLinVelScale_ = 1.0;
         cmdAngVelScale_ = 1.0;
         rbtLinPosScale_ = 1.0;
         rbtLinVelScale_ = 0.05;
-        rbtAngVelScale_ = 1.0;
+        rbtAngVelScale_ = 0.2;
         actionScale_ = 0.25;
         standbyActionScale_ = 0.0;
 
@@ -183,18 +193,19 @@ namespace hightorque_rl_inference
         cmdVelXMax_ = 0.60;
         cmdVelYMin_ = -0.30;
         cmdVelYMax_ = 0.30;
-        cmdVelYawMin_ = -1.00;
-        cmdVelYawMax_ = 1.00;
+        cmdVelYawMin_ = -0.50;
+        cmdVelYawMax_ = 0.50;
 
-        clipActionsLower_.assign(numActions_, -18.0f);
-        clipActionsUpper_.assign(numActions_, 18.0f);
+        clipActionsLower_.assign(numActions_, -100.0f);
+        clipActionsUpper_.assign(numActions_, 100.0f);
         clipOutputLower_ = {-1.00f, -0.45f, -0.65f, -1.30f, -0.75f, -0.40f,
                             -1.00f, -0.45f, -0.65f, -1.30f, -0.75f, -0.40f};
         clipOutputUpper_ = {1.00f, 0.45f, 0.65f, 1.30f, 0.75f, 0.40f,
                             1.00f, 0.45f, 0.65f, 1.30f, 0.75f, 0.40f};
 
         defaultDofPos_.assign(numActions_, 0.0);
-        policyToRbtMap_ = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+        // IsaacLab PhysX BFS 交错关节序 -> 机器人关节序 (L_0..5, R_0..5)
+        policyToRbtMap_ = {0, 6, 1, 7, 2, 8, 3, 9, 4, 10, 5, 11};
         jointDirection_.assign(numActions_, 1);
 
         // 对齐 pi_pd_config.yaml（用于电机 <-> 机器人关节转换）
@@ -207,7 +218,7 @@ namespace hightorque_rl_inference
         std::string configFile = pkgPath + "/config_example.yaml";
         nh_->param<std::string>("config_file", configFile, configFile);
 
-        std::string policyName = "pai_ppo_dec22_v1_10001_rk3588.rknn";
+        std::string policyName = "mini_pi_locomotion_20261226_rk3588.rknn";
 
         ROS_INFO("Loading config from: %s", configFile.c_str());
 
@@ -216,14 +227,18 @@ namespace hightorque_rl_inference
             YAML::Node config = YAML::LoadFile(configFile);
 
             numActions_ = config["num_actions"].as<int>(numActions_);
-            numSingleObs_ = config["num_single_obs"].as<int>(numSingleObs_);
+            useGaitPhase_ = config["use_gait_phase"].as<bool>(useGaitPhase_);
+            int expectedSingleObs = 9 + 3 * numActions_ + (useGaitPhase_ ? 2 : 0);
+            numSingleObs_ = config["num_single_obs"].as<int>(expectedSingleObs);
             frameStack_ = config["frame_stack"].as<int>(frameStack_);
+            historyOrder_ = config["history_order"].as<std::string>(historyOrder_);
+            historyBackfill_ = config["history_backfill"].as<bool>(historyBackfill_);
             clipObs_ = config["clip_obs"].as<double>(clipObs_);
 
             policyName = config["policy_name"].as<std::string>(policyName);
 
-            double dt = config["dt"].as<double>(0.001);
-            int decimation = config["decimation"].as<int>(20);
+            double dt = config["dt"].as<double>(0.005);
+            int decimation = config["decimation"].as<int>(4);
             rlCtrlFreq_ = 1.0 / (dt * decimation);
             pdCtrlFreq_ = config["pd_ctrl_freq"].as<double>(pdCtrlFreq_);
 
@@ -286,8 +301,8 @@ namespace hightorque_rl_inference
             {
                 std::vector<double> clipLower = config["clip_actions_lower"].as<std::vector<double>>();
                 std::vector<double> clipUpper = config["clip_actions_upper"].as<std::vector<double>>();
-                clipActionsLower_.assign(numActions_, -18.0f);
-                clipActionsUpper_.assign(numActions_, 18.0f);
+                clipActionsLower_.assign(numActions_, -100.0f);
+                clipActionsUpper_.assign(numActions_, 100.0f);
                 for (int i = 0; i < numActions_ && i < (int)clipLower.size() && i < (int)clipUpper.size(); ++i)
                 {
                     clipActionsLower_[i] = static_cast<float>(clipLower[i]);
@@ -339,7 +354,7 @@ namespace hightorque_rl_inference
         catch (const YAML::Exception& e)
         {
             ROS_ERROR("YAML parsing error: %s", e.what());
-            ROS_ERROR("Using built-in Mini Pi (Pai_ppo Dec22_v1) default parameters.");
+            ROS_ERROR("Using built-in Mini Pi (Isaac Lab MiniPi-12dof-Velocity) default parameters.");
         }
 
         // 允许 launch / ROS 参数服务器显式覆盖（仅在参数存在时覆盖，不再误覆盖 YAML 配置）
@@ -395,6 +410,28 @@ namespace hightorque_rl_inference
         {
             stateTimeout_ = 0.5;
         }
+        if (historyOrder_ != "term" && historyOrder_ != "frame")
+        {
+            ROS_WARN("Unsupported history_order '%s', fallback to 'term'", historyOrder_.c_str());
+            historyOrder_ = "term";
+        }
+
+        obsTermDims_ = {3, 3, 3, numActions_, numActions_, numActions_};
+        if (useGaitPhase_)
+        {
+            obsTermDims_.push_back(2);
+        }
+        int expectedSingleObs = 0;
+        for (int dim : obsTermDims_)
+        {
+            expectedSingleObs += dim;
+        }
+        if (numSingleObs_ != expectedSingleObs)
+        {
+            ROS_WARN("num_single_obs (%d) != expected term sum (%d for num_actions=%d, use_gait_phase=%s); adjusting to %d",
+                     numSingleObs_, expectedSingleObs, numActions_, useGaitPhase_ ? "true" : "false", expectedSingleObs);
+            numSingleObs_ = expectedSingleObs;
+        }
 
         std::vector<int> identityMap(numActions_);
         for (int i = 0; i < numActions_; ++i)
@@ -441,8 +478,9 @@ namespace hightorque_rl_inference
 
         ROS_INFO("Inference configuration summary:");
         ROS_INFO("  backend: direct_sdk (livelybot_serial)");
-        ROS_INFO("  num_actions: %d, num_single_obs: %d, frame_stack: %d (total obs: %d)",
-                 numActions_, numSingleObs_, frameStack_, numSingleObs_ * frameStack_);
+        ROS_INFO("  num_actions: %d, num_single_obs: %d, frame_stack: %d (total obs: %d, history_order=%s, backfill=%s, gait_phase=%s)",
+                 numActions_, numSingleObs_, frameStack_, numSingleObs_ * frameStack_,
+                 historyOrder_.c_str(), historyBackfill_ ? "true" : "false", useGaitPhase_ ? "true" : "false");
         ROS_INFO("  rl_ctrl_freq: %.1f Hz, pd_ctrl_freq: %.1f Hz, cycle_time: %.3f s, reset_duration: %.2f s",
                  rlCtrlFreq_, pdCtrlFreq_, cycleTime_, resetDuration_);
         ROS_INFO("  obs_scales: cmd_lin=%.2f, cmd_ang=%.2f, dof_pos=%.2f, dof_vel=%.3f, ang_vel=%.2f",
@@ -530,6 +568,7 @@ namespace hightorque_rl_inference
     void HighTorqueRLInference::resetHistory()
     {
         step_ = 0.0;
+        histInitialized_ = false;
         rawAction_.setZero();
         observations_.setZero();
         for (auto& frame : histObs_)
@@ -955,60 +994,107 @@ namespace hightorque_rl_inference
         }
         observations_.setZero();
 
-        if (currentState_ == STANDBY)
-        {
-            observations_[0] = 0.0;
-            observations_[1] = 1.0;
-        }
-        else
-        {
-            observations_[0] = std::sin(2.0 * M_PI * step_);
-            observations_[1] = std::cos(2.0 * M_PI * step_);
-            step_ += (1.0 / rlCtrlFreq_) / cycleTime_;
-            if (step_ >= 1.0)
-            {
-                step_ -= std::floor(step_);
-            }
-        }
-
         double cmdX = (currentState_ == STANDBY) ? 0.0 : command_[0];
         double cmdY = (currentState_ == STANDBY) ? 0.0 : command_[1];
         double cmdYaw = (currentState_ == STANDBY) ? 0.0 : command_[2];
 
-        observations_[2] = cmdX * cmdLinVelScale_;
-        observations_[3] = cmdY * cmdLinVelScale_;
-        observations_[4] = cmdYaw * cmdAngVelScale_;
-
+        // Term layout matching Isaac Lab MiniPi-12dof-Velocity ObservationsCfg.PolicyCfg:
+        // [0..2]   base_ang_vel * rbtAngVelScale_ (0.2)
+        // [3..5]   projected_gravity
+        // [6..8]   velocity_commands [vx*cmdLinVelScale_, vy*cmdLinVelScale_, dyaw*cmdAngVelScale_]
+        // [9..20]  joint_pos_rel (q - defaultDofPos_) * rbtLinPosScale_ (PhysX BFS policy order)
+        // [21..32] joint_vel_rel dq * rbtLinVelScale_ (0.05, PhysX BFS policy order)
+        // [33..44] last_action rawAction_ (PhysX BFS policy order)
+        // [45..46] gait_phase [sin(2*pi*phase), cos(2*pi*phase)] (optional, when useGaitPhase_ == true)
         {
             std::shared_lock<std::shared_timed_mutex> lk(mutex_);
+            observations_.segment(0, 3) = baseAngVel_ * rbtAngVelScale_;
+            observations_.segment(3, 3) = projectedGravity_;
+            observations_[6] = cmdX * cmdLinVelScale_;
+            observations_[7] = cmdY * cmdLinVelScale_;
+            observations_[8] = cmdYaw * cmdAngVelScale_;
             for (int i = 0; i < numActions_; ++i)
             {
                 int rbtIdx = policyToRbtMap_[i];
                 double q = robotJointPositions_[rbtIdx] * jointDirection_[i] - defaultDofPos_[i];
                 double dq = robotJointVelocities_[rbtIdx] * jointDirection_[i];
-                observations_[5 + i] = q * rbtLinPosScale_;
-                observations_[5 + numActions_ + i] = dq * rbtLinVelScale_;
+                observations_[9 + i] = q * rbtLinPosScale_;
+                observations_[9 + numActions_ + i] = dq * rbtLinVelScale_;
             }
-            observations_.segment(5 + 2 * numActions_, numActions_) = rawAction_;
-            observations_.segment(5 + 3 * numActions_, 3) = baseAngVel_ * rbtAngVelScale_;
-            observations_.segment(5 + 3 * numActions_ + 3, 3) = projectedGravity_;
+            observations_.segment(9 + 2 * numActions_, numActions_) = rawAction_;
         }
 
-        for (int i = 0; i < numSingleObs_; ++i)
+        if (useGaitPhase_)
         {
-            observations_[i] = std::clamp(observations_[i], -clipObs_, clipObs_);
+            int phaseOffset = 9 + 3 * numActions_;
+            if (currentState_ == STANDBY)
+            {
+                observations_[phaseOffset] = 0.0;
+                observations_[phaseOffset + 1] = 1.0;
+            }
+            else
+            {
+                observations_[phaseOffset] = std::sin(2.0 * M_PI * step_);
+                observations_[phaseOffset + 1] = std::cos(2.0 * M_PI * step_);
+                step_ += (1.0 / rlCtrlFreq_) / cycleTime_;
+                if (step_ >= 1.0)
+                {
+                    step_ -= std::floor(step_);
+                }
+            }
         }
 
-        histObs_.push_back(observations_);
-        histObs_.pop_front();
+        if (clipObs_ > 0.0)
+        {
+            for (int i = 0; i < numSingleObs_; ++i)
+            {
+                observations_[i] = std::clamp(observations_[i], -clipObs_, clipObs_);
+            }
+        }
+
+        if (historyBackfill_ && !histInitialized_)
+        {
+            for (auto& frame : histObs_)
+            {
+                frame = observations_;
+            }
+            histInitialized_ = true;
+        }
+        else
+        {
+            histObs_.push_back(observations_);
+            histObs_.pop_front();
+            histInitialized_ = true;
+        }
     }
 
     void HighTorqueRLInference::updateAction()
     {
 #ifdef PLATFORM_ARM
-        for (int i = 0; i < frameStack_; ++i)
+        if (historyOrder_ == "term")
         {
-            obsInput_.block(0, i * numSingleObs_, 1, numSingleObs_) = histObs_[i].transpose();
+            // Term-major history flattening (Isaac Lab history_order="term"):
+            // for each term, concatenate [t-(H-1), ..., t] before advancing to next term.
+            int outOffset = 0;
+            int termOffset = 0;
+            for (int termDim : obsTermDims_)
+            {
+                for (int t = 0; t < frameStack_; ++t)
+                {
+                    obsInput_.block(0, outOffset, 1, termDim) =
+                        histObs_[static_cast<size_t>(t)].segment(termOffset, termDim).transpose();
+                    outOffset += termDim;
+                }
+                termOffset += termDim;
+            }
+        }
+        else
+        {
+            for (int i = 0; i < frameStack_; ++i)
+            {
+                obsInput_.block(0, i * numSingleObs_, 1, numSingleObs_) =
+                    histObs_[static_cast<size_t>(i)].transpose();
+            }
         }
 
         std::vector<float> inputData(obsInput_.size());
@@ -1721,21 +1807,22 @@ namespace hightorque_rl_inference
 
             for (int i = 0; i < numActions_; ++i)
             {
-                double targetQ = rawAction_[i] * scale + defaultDofPos_[i];
-                targetQ = std::clamp(targetQ,
-                                     static_cast<double>(clipOutputLower_[i]),
-                                     static_cast<double>(clipOutputUpper_[i]));
                 int rbtIdx = policyToRbtMap_[i];
+                if (rbtIdx < 0 || rbtIdx >= numActions_)
+                {
+                    continue;
+                }
+                double targetQ = rawAction_[i] * scale + defaultDofPos_[i];
                 double rbtTarget = targetQ * jointDirection_[i];
+                rbtTarget = std::clamp(rbtTarget,
+                                       static_cast<double>(clipOutputLower_[rbtIdx]),
+                                       static_cast<double>(clipOutputUpper_[rbtIdx]));
                 if (!std::isfinite(rbtTarget))
                 {
                     allFinite = false;
                     break;
                 }
-                if (rbtIdx >= 0 && rbtIdx < numActions_)
-                {
-                    targetPositions[static_cast<size_t>(rbtIdx)] = rbtTarget;
-                }
+                targetPositions[static_cast<size_t>(rbtIdx)] = rbtTarget;
             }
 
             if (!allFinite)

@@ -1,51 +1,60 @@
 ########################################   rl parameters   ########################################
 # Aligned with:
-#   - Training: Mini_Pi_RL_Baseline / logs/Pai_ppo/Dec22_17-17-55_v1 (model_10001.pt)
+#   - Training: lab3 / logs/rsl_rl/mini_pi_locomotion/2026-12-26_09-15-36 (MiniPi-12dof-Velocity)
 #   - Hardware: Mini Pi 12-DoF (direct livelybot_serial::robot motor control)
 
-# 基本参数 (47 x 15 = 705)
+# 基本参数 (47 x 5 = 235; 若策略不含 gait_phase 则设 use_gait_phase: false, num_single_obs: 45 -> 225)
 num_actions: 12
+use_gait_phase: true
 num_single_obs: 47
-frame_stack: 15
+frame_stack: 5
+# 历史拼接方式（对齐 Isaac Lab ObservationGroupCfg）：
+#   "term"  : term-major（每个观测项独立按 [t-(H-1), ..., t] 展平后再依次拼接）
+#   "frame" : frame-major（整帧按时间拼接）
+history_order: "term"
+history_backfill: true
 
 # 模型路径（位于 policy/ 目录下）
-policy_name: "pai_ppo_dec22_v1_10001_rk3588.rknn"
+policy_name: "mini_pi_locomotion_20261226_rk3588.rknn"
 
 # 控制频率：
-#   RL 策略频率 = 1 / (dt * decimation) = 1 / (0.001 * 20) = 50 Hz（对齐 PaiCfg）
+#   RL 策略频率 = 1 / (dt * decimation) = 1 / (0.005 * 4) = 50 Hz（对齐 env.yaml sim.dt=0.005, decimation=4）
 #   PD 电机线程频率 = pd_ctrl_freq = 500 Hz
-dt: 0.001
-decimation: 20
+dt: 0.005
+decimation: 4
 pd_ctrl_freq: 500.0
 
-# 步态周期 [s]（对齐 PaiCfg.rewards.cycle_time = 0.6s）
+# 步态周期 [s]（对齐 env.yaml observations.policy.gait_phase.params.period = 0.6s）
 cycle_time: 0.6
 
-# 观测值缩放参数（对齐 PaiCfg.normalization.obs_scales）
-cmd_lin_vel_scale: 2.0
+# 观测值缩放参数（对齐 env.yaml observations.policy）
+# 单帧观测项顺序:
+#   base_ang_vel (*0.2) | projected_gravity | velocity_commands (*1.0) |
+#   joint_pos_rel (*1.0) | joint_vel_rel (*0.05) | last_action | gait_phase
+cmd_lin_vel_scale: 1.0
 cmd_ang_vel_scale: 1.0
 rbt_lin_pos_scale: 1.0
 rbt_lin_vel_scale: 0.05
-rbt_ang_vel_scale: 1.0
+rbt_ang_vel_scale: 0.2
 
-# 速度指令限幅（对齐 PaiCfg.commands.ranges；heading_command 下 yaw 裁剪到 [-1.0, 1.0]）
+# 速度指令限幅（对齐 env.yaml commands.base_velocity.limit_ranges）
 cmd_vel_x_min: -0.30
 cmd_vel_x_max:  0.60
 cmd_vel_y_min: -0.30
 cmd_vel_y_max:  0.30
-cmd_vel_yaw_min: -1.00
-cmd_vel_yaw_max:  1.00
+cmd_vel_yaw_min: -0.50
+cmd_vel_yaw_max:  0.50
 
-# 观测值裁剪（对齐 PaiCfg.normalization.clip_observations）
-clip_obs: 18.0
+# 观测值裁剪（<=0 表示不裁剪，对齐 env.yaml clip: null）
+clip_obs: 0.0
 
-# 一级裁剪：策略原始输出限幅（对齐 PaiCfg.normalization.clip_actions = 18.0，用于 obs[29:41]）
-clip_actions_lower: [-18.0, -18.0, -18.0, -18.0, -18.0, -18.0,
-                     -18.0, -18.0, -18.0, -18.0, -18.0, -18.0]
-clip_actions_upper: [ 18.0,  18.0,  18.0,  18.0,  18.0,  18.0,
-                      18.0,  18.0,  18.0,  18.0,  18.0,  18.0]
+# 一级裁剪：策略原始输出限幅（训练 clip_actions: null，仅保留宽松数值防护用于 obs last_action）
+clip_actions_lower: [-100.0, -100.0, -100.0, -100.0, -100.0, -100.0,
+                     -100.0, -100.0, -100.0, -100.0, -100.0, -100.0]
+clip_actions_upper: [ 100.0,  100.0,  100.0,  100.0,  100.0,  100.0,
+                      100.0,  100.0,  100.0,  100.0,  100.0,  100.0]
 
-# 二级裁剪：缩放后目标关节角物理安全限幅 [rad]（参考 control_box walk/humanoidgym.yaml）
+# 二级裁剪：缩放后目标关节角物理安全限幅 [rad]（按机器人关节序 L_0..5, R_0..5）
 # 顺序: [L_hip_pitch, L_hip_roll, L_thigh, L_calf, L_ankle_pitch, L_ankle_roll,
 #        R_hip_pitch, R_hip_roll, R_thigh, R_calf, R_ankle_pitch, R_ankle_roll]
 clip_output_lower: [-1.00, -0.45, -0.65, -1.30, -0.75, -0.40,
@@ -53,26 +62,30 @@ clip_output_lower: [-1.00, -0.45, -0.65, -1.30, -0.75, -0.40,
 clip_output_upper: [ 1.00,  0.45,  0.65,  1.30,  0.75,  0.40,
                      1.00,  0.45,  0.65,  1.30,  0.75,  0.40]
 
-# 动作缩放（对齐 PaiCfg.control.action_scale = 0.25）
-# standby_action_scale 为 0.0 时，复位完成后在 STANDBY 稳定保持默认位姿（与 g1_deploy 一致）；设为正值则启用保守策略待机
+# 动作缩放（对齐 env.yaml actions.JointPositionAction.scale = 0.25）
+# standby_action_scale 为 0.0 时，复位完成后在 STANDBY 稳定保持默认位姿；设为正值则启用保守策略待机
 action_scale: 0.25
 standby_action_scale: 0.0
 
-# 机器人空间映射与默认角（顺序 L_0..5, R_0..5，零位对应 URDF 屈膝零位）
+# 策略关节序（IsaacLab PhysX BFS 交错序）-> 机器人关节序（L_0..5, R_0..5）映射与默认角
+# 策略序: [l_hip_pitch, r_hip_pitch, l_hip_roll, r_hip_roll, l_thigh, r_thigh,
+#          l_calf, r_calf, l_ankle_pitch, r_ankle_pitch, l_ankle_roll, r_ankle_roll]
+# 零位对应 URDF 屈膝零位（init_state.joint_pos: {.*: 0.0}）
 default_dof_pos: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
                   0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-policy_to_rbt_map: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+policy_to_rbt_map: [0, 6, 1, 7, 2, 8, 3, 9, 4, 10, 5, 11]
 joint_direction: [1, 1, 1, 1, 1, 1,
                   1, 1, 1, 1, 1, 1]
 
-# 电机 PD 与物理映射参数（对齐 Mini Pi 12-DoF 硬件与 pi_pd_config.yaml）：
+# 电机 PD 与物理映射参数（机器人关节序 L_0..5, R_0..5）：
+# PD 增益对齐 env.yaml scene.robot.actuators (legs/feet stiffness & damping)
 # 由本节点直接下发给电机，并完成 mtr <-> rbt 变换（同时供监控页与 CSV 展示）
 #   q_rbt[i]        = q_mtr[map_index[i]] * motor_direction[i] - urdf_dof_pos_offset[i]
 #   q_mtr_cmd[mIdx] = (q_rbt_cmd[i] + urdf_dof_pos_offset[i]) * motor_direction[i]
-kp: [60, 48, 36, 60, 48, 24,
-     60, 48, 36, 60, 48, 24]
-kd: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
-     0.5, 0.5, 0.5, 0.5, 0.5, 0.5]
+kp: [50.0, 40.0, 30.0, 50.0, 40.0, 20.0,
+     50.0, 40.0, 30.0, 50.0, 40.0, 20.0]
+kd: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+     1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
 motor_direction: [1,  1, -1, -1,  1,  1,
                  -1,  1, -1,  1, -1,  1]
 map_index: [5, 4, 3, 2, 1, 0, 11, 10, 9, 8, 7, 6]
@@ -83,7 +96,7 @@ urdf_dof_pos_offset: [-0.25, 0.00, 0.00, 0.65, -0.40, 0.00,
 max_reset_speed: 0.50         # 复位插值峰值角速度上限 [rad/s]
 protect_kd: 1.0               # 卸力/急停/倾角保护时的阻尼 kd（kp=0）
 tilt_protect_enable: true     # 姿态倾角超限时自动卸力退回空跑保护
-max_tilt_rad: 0.90            # 最大允许倾角 [rad] (~51.5 deg)
+max_tilt_rad: 0.80            # 最大允许倾角 [rad] (~45.8 deg，对齐 terminations.bad_orientation=0.8)
 fault_protect_enable: false   # 电机上报 fault 时是否自动卸力（首次调试可先 false 观察日志）
 joy_vel_enable: true          # 支持手柄摇杆直接给速度（外部 /cmd_vel 活跃时自动优先外部）
 publish_rbt_state: true       # 发布实测状态到 rbt_state_topic，供网页监控无缝订阅
