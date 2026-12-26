@@ -44,6 +44,8 @@ namespace hightorque_rl_inference
             bool init();
             void run();
             void stop();
+            void stopControlAndDamp();
+            void stopMotors();
             void requestStop() { quit_.store(true); }
 
         private:
@@ -66,6 +68,7 @@ namespace hightorque_rl_inference
             static double smoothstep(double u);
 
             bool loadPolicy();
+            void releasePolicy();
             void updateObservation();
             void updateAction();
             void resetHistory();
@@ -244,6 +247,8 @@ namespace hightorque_rl_inference
             double step_;
 
             std::atomic<bool> quit_{false};
+            std::atomic<bool> controlStopped_{false};
+            std::atomic<bool> motorsStopped_{false};
             bool stateReceived_{false};
             bool imuReceived_{false};
 

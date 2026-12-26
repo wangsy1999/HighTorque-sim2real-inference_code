@@ -528,6 +528,11 @@ namespace hightorque_rl_inference
     HighTorqueRLInference::~HighTorqueRLInference()
     {
         stop();
+        releasePolicy();
+    }
+
+    void HighTorqueRLInference::releasePolicy()
+    {
 #ifdef PLATFORM_ARM
         if (rknnInitialized_)
         {
@@ -537,32 +542,69 @@ namespace hightorque_rl_inference
 #endif
     }
 
-    void HighTorqueRLInference::stop()
+    void HighTorqueRLInference::stopControlAndDamp()
     {
-        if (pdThread_.joinable())
+        if (controlStopped_.exchange(true))
         {
-            DirectMotorMode mode = directMotorMode_.load();
-            if (mode == DIRECT_ACTIVE || mode == DIRECT_DAMPING)
-            {
-                {
-                    std::lock_guard<std::mutex> dlk(dampingMutex_);
-                    dampingUntil_ = ros::Time(0); // 退出阶段持续保持阻尼直至线程停止
-                }
-                directMotorMode_.store(DIRECT_DAMPING);
-                std::this_thread::sleep_for(std::chrono::milliseconds(250));
-            }
-            quit_.store(true);
-            pdThread_.join();
-            if (rb_)
-            {
-                sendProtectDamping();
-                std::this_thread::sleep_for(std::chrono::milliseconds(30));
-                rb_->set_stop();
-                rb_->motor_send_2();
-            }
             return;
         }
+        const DirectMotorMode prevMode = directMotorMode_.load();
+        const bool wasEnergized = (prevMode == DIRECT_ACTIVE || prevMode == DIRECT_DAMPING);
+
+        // 先通知 PD 线程停止并等待退出，避免多线程并发写串口
         quit_.store(true);
+        if (pdThread_.joinable())
+        {
+            pdThread_.join();
+        }
+
+        // 若退出前电机处于使能或阻尼态，在主线程确定性执行 200 ms 阻尼缓冲（kp=0, kd=protect_kd），
+        // 避免 Space / Ctrl+C 提前置 quit_=true 时跳过阻尼保护直接摔落。
+        if (rb_ && wasEnergized)
+        {
+            ROS_INFO("[shutdown] Applying 200 ms protective damping (kp=0, kd=%.2f)...", protectKd_);
+            for (int i = 0; i < 40; ++i)
+            {
+                sendProtectDamping();
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        }
+
+        // 零力矩预卸力（kp=0, kd=0, tqe=0），保证即便后续 SDK set_stop / ~robot 异常也不残留力矩
+        if (rb_)
+        {
+            for (size_t i = 0; i < rb_->Motors.size(); ++i)
+            {
+                rb_->Motors[i]->pos_vel_tqe_kp_kd(0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+            }
+            rb_->motor_send_2();
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+
+        directMotorMode_.store(DIRECT_RELAXED);
+        outputEnabled_ = false;
+        currentState_ = NOT_READY;
+        releasePolicy();
+    }
+
+    void HighTorqueRLInference::stopMotors()
+    {
+        if (motorsStopped_.exchange(true))
+        {
+            return;
+        }
+        if (rb_)
+        {
+            // 注意：不再在 set_stop() 之后调用 motor_send_2()，避免重发旧的 MIT 缓存覆盖停机帧
+            rb_->set_stop();
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+    }
+
+    void HighTorqueRLInference::stop()
+    {
+        stopControlAndDamp();
+        stopMotors();
     }
 
     void HighTorqueRLInference::resetHistory()
@@ -1849,13 +1891,15 @@ namespace hightorque_rl_inference
             rate.sleep();
         }
 
+        // 在进入底层 SDK 停机前立刻恢复终端原始模式（避免卡死或强制退出后终端无回显）
+        keyboard.reset();
+
         if (ros::ok())
         {
             monitorPub_.publishEnable(false, "STOPPED", Eigen::Vector3d::Zero());
             ros::spinOnce();
         }
-        disableRealOutput();
-        stop();
+        stopControlAndDamp();
     }
 
 } // namespace hightorque_rl_inference

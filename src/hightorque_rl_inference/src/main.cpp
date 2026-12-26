@@ -2,14 +2,12 @@
  * @file main.cpp
  * @brief Entry point for HighTorque RL inference node
  *        高擎机电强化学习推理节点入口
- * 
+ *
  * This file contains the main function that initializes the ROS node and
  * creates the HighTorqueRLInference object. It handles signal interrupts (Ctrl+C)
- * for graceful shutdown.
- * 
- * 本文件包含初始化 ROS 节点并创建 HighTorqueRLInference 对象的主函数。
- * 它处理信号中断（Ctrl+C）以实现优雅关闭。
- * 
+ * for graceful shutdown with a bounded teardown watchdog so that a blocked
+ * livelybot_serial::~robot() / set_stop() thread join can never hang exit.
+ *
  * @author 高擎机电 (HighTorque Robotics)
  * @date 2025
  * @copyright Copyright (c) 2025 高擎机电 (HighTorque Robotics)
@@ -17,10 +15,16 @@
 
 #include "hightorque_rl_inference/hightorque_rl_inference.h"
 #include <atomic>
+#include <chrono>
+#include <cstdio>
 #include <signal.h>
+#include <thread>
+#include <unistd.h>
 
 std::shared_ptr<hightorque_rl_inference::HighTorqueRLInference> g_demo;
 static std::atomic<int> g_signalCount{0};
+static std::atomic<bool> g_inTeardown{false};
+static std::atomic<bool> g_teardownDone{false};
 
 /**
  * @brief Signal handler for graceful shutdown
@@ -35,21 +39,47 @@ void signalHandler(int sig)
     {
         g_demo->requestStop();
     }
-    if (count >= 2)
+    if (count >= 2 && g_inTeardown.load())
     {
-        ros::shutdown();
+        // Motors are already damped & zero-torqued; exit immediately if user hits Ctrl+C again.
+        _exit(0);
+    }
+    if (count >= 3)
+    {
+        _exit(130);
     }
     (void)sig;
+}
+
+static void startTeardownWatchdog(int timeoutMs)
+{
+    g_teardownDone.store(false);
+    std::thread([timeoutMs]() {
+        const int steps = std::max(1, timeoutMs / 10);
+        for (int i = 0; i < steps; ++i)
+        {
+            if (g_teardownDone.load())
+            {
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        if (!g_teardownDone.load())
+        {
+            std::fprintf(stderr,
+                         "\n[WARN] livelybot_serial teardown timed out after %.1f s "
+                         "(motors already damped & stopped); forcing clean exit.\n",
+                         static_cast<double>(timeoutMs) / 1000.0);
+            std::fflush(stdout);
+            std::fflush(stderr);
+            _exit(0);
+        }
+    }).detach();
 }
 
 /**
  * @brief Main entry point
  *        主入口点
- *
- * Initializes ROS node, creates HighTorqueRLInference instance, and starts the
- * inference loop.
- *
- * 初始化 ROS 节点，创建 HighTorqueRLInference 实例，并启动推理循环。
  *
  * @param argc Argument count / 参数数量
  * @param argv Argument values / 参数值
@@ -72,20 +102,34 @@ int main(int argc, char** argv)
     if (!g_demo->init())
     {
         ROS_ERROR("Initialization failed!");
+        g_inTeardown.store(true);
+        g_demo->stopControlAndDamp();
+        startTeardownWatchdog(1500);
+        g_demo->stopMotors();
         ros::shutdown();
         g_demo.reset();
+        g_teardownDone.store(true);
         return -1;
     }
     ROS_INFO("Initialization successful, starting run loop");
 
     g_demo->run();
-    ROS_INFO("Shutting down ROS and releasing robot SDK...");
-    // Must call ros::shutdown() BEFORE destroying livelybot_serial::robot,
-    // whose internal background threads loop on ros::ok() and would otherwise
-    // deadlock in ~robot() when exiting via Space / control_cmd 'stop'.
+
+    // run() has already restored terminal settings, stopped pdThread_,
+    // applied protective damping + zero-torque frame, and released RKNN.
+    g_inTeardown.store(true);
+    startTeardownWatchdog(1500);
+
+    ROS_INFO("[shutdown 1/3] Sending motor stop (rb_->set_stop)...");
+    g_demo->stopMotors();
+
+    ROS_INFO("[shutdown 2/3] Shutting down ROS...");
     ros::shutdown();
+
+    ROS_INFO("[shutdown 3/3] Releasing livelybot_serial::robot (~robot)...");
     g_demo.reset();
+
+    g_teardownDone.store(true);
     ROS_INFO("=== Main function completed ===");
     return 0;
 }
-
