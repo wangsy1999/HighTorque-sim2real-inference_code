@@ -8,15 +8,18 @@
 
   <arg name="start_imu" default="true"/>
   <arg name="start_joy" default="true"/>
+  <arg name="start_power" default="true"/>
+  <arg name="start_oled" default="true"/>
   <arg name="imu_port" default="/dev/ttyS7"/>
   <arg name="imu_baudrate" default="460800"/>
+  <arg name="oled_port" default="/dev/ttyS4"/>
   <arg name="joy_dev" default="/dev/input/js0"/>
 
   <!-- 如主板接线不是 lubancat（例如 motor4/6 髋俯仰与偏航对调），请核对参数文件中的电机 id -->
   <arg name="robot_param_file" default="$(find hightorque_rl_inference)/config/12dof_STM32H730_pi_lubancat_params.yaml"/>
   <arg name="config_file" default="$(find hightorque_rl_inference)/config_example.yaml"/>
 
-  <!-- 空跑与安全参数（默认以空跑模式启动：仅读取电机反馈，不驱动电机，按 9 或 LT+RT+RB 才使能实机输出） -->
+  <!-- 空跑与安全参数（默认以空跑模式启动：仅读取电机反馈，不驱动电机，按 9 或手柄 START 才使能实机输出） -->
   <arg name="dry_run" default="true"/>
   <arg name="allow_real_output" default="true"/>
   <arg name="auto_dry_run" default="false"/>
@@ -26,6 +29,18 @@
 
   <!-- 加载 livelybot_serial::robot 所需的 CAN 板与 12 路电机参数 -->
   <rosparam file="$(arg robot_param_file)" command="load"/>
+
+  <!-- 启动电源/BMS 节点（通过 can0 读取电量并发布 /battery_level 等） -->
+  <group if="$(arg start_power)">
+    <node pkg="livelybot_power" type="power_node" name="power_node" output="screen"/>
+  </group>
+
+  <!-- 启动机身 OLED 串口屏节点（订阅 /battery_level、/imu/data 等，显示电量与状态） -->
+  <group if="$(arg start_oled)">
+    <node pkg="livelybot_oled" type="livelybot_oled_node" name="livelybot_oled_node" output="screen">
+      <param name="oled_uart_dev_name" type="string" value="$(arg oled_port)"/>
+    </node>
+  </group>
 
   <!-- 启动 Yesense IMU 驱动节点（发布 /imu/data） -->
   <group if="$(arg start_imu)">

@@ -1,0 +1,93 @@
+<?xml version="1.0"?>
+<launch>
+  <!-- =========================================================================
+       Mini Pi 12-DoF 常驻基础服务（与推理节点解耦）
+       包含：
+         1. power_node + livelybot_oled_node ：机身屏幕常驻显示电量、IP、IMU 与状态
+         2. yesense_imu_node                 ：常驻发布 /imu/data
+         3. joy_node                         ：常驻发布 /joy 手柄输入
+         4. hightorque_joint_monitor         ：只读网页关节与 IMU 监控 (默认 :8765)
+         5. state_reader_supervisor          ：推理节点未运行时自动只读读取电机状态，
+                                               推理节点启动时自动让出串口，退出后自动恢复
+       搭配推理节点使用：
+         roslaunch hightorque_rl_inference hightorque_rl_inference.launch
+       ========================================================================= -->
+
+  <arg name="start_power" default="true"/>
+  <arg name="start_oled" default="true"/>
+  <arg name="start_imu" default="true"/>
+  <arg name="start_joy" default="true"/>
+  <arg name="start_web_monitor" default="true"/>
+  <arg name="start_state_reader" default="true"/>
+
+  <arg name="oled_port" default="/dev/ttyS4"/>
+  <arg name="imu_port" default="/dev/ttyS7"/>
+  <arg name="imu_baudrate" default="460800"/>
+  <arg name="joy_dev" default="/dev/input/js0"/>
+
+  <arg name="robot_param_file" default="$(find hightorque_rl_inference)/config/12dof_STM32H730_pi_lubancat_params.yaml"/>
+  <arg name="config_file" default="$(find hightorque_rl_inference)/config_example.yaml"/>
+  <arg name="monitor_topic_prefix" default="/hightorque_rl/monitor"/>
+  <arg name="rbt_state_topic" default="/hightorque_rl/monitor/state"/>
+
+  <arg name="host" default="0.0.0.0"/>
+  <arg name="port" default="8765"/>
+  <arg name="rate" default="50"/>
+  <arg name="record_dir" default="$(env HOME)/logs"/>
+
+  <!-- 加载 livelybot_serial / livelybot_oled 所需的 CAN 板与 12 路电机参数 -->
+  <rosparam file="$(arg robot_param_file)" command="load"/>
+
+  <!-- 1. 电源 BMS 节点（走 can0，发布 /battery_level 等） -->
+  <group if="$(arg start_power)">
+    <node pkg="livelybot_power" type="power_node" name="power_node" output="screen"/>
+  </group>
+
+  <!-- 2. 机身 OLED 串口屏节点（走 /dev/ttyS4，常驻显示电量、IP、IMU 等） -->
+  <group if="$(arg start_oled)">
+    <node pkg="livelybot_oled" type="livelybot_oled_node" name="livelybot_oled_node" output="screen">
+      <param name="oled_uart_dev_name" type="string" value="$(arg oled_port)"/>
+    </node>
+  </group>
+
+  <!-- 3. Yesense IMU 驱动节点（常驻发布 /imu/data） -->
+  <group if="$(arg start_imu)">
+    <node pkg="yesense_imu" type="yesense_imu_node" name="yesense_imu_node"
+          output="screen" respawn="true" respawn_delay="3">
+      <param name="yesense_port" type="string" value="$(arg imu_port)"/>
+      <param name="yesense_baudrate" type="int" value="$(arg imu_baudrate)"/>
+    </node>
+  </group>
+
+  <!-- 4. 手柄驱动节点（常驻发布 /joy） -->
+  <group if="$(arg start_joy)">
+    <node pkg="joy" type="joy_node" name="joy_node" output="screen">
+      <param name="dev" value="$(arg joy_dev)"/>
+      <param name="deadzone" value="1e-3"/>
+      <param name="autorepeat_rate" value="0"/>
+      <param name="coalesce_interval" value="0.05"/>
+    </node>
+  </group>
+
+  <!-- 5. 只读网页关节监控 -->
+  <group if="$(arg start_web_monitor)">
+    <node name="hightorque_joint_monitor"
+          pkg="hightorque_rl_inference"
+          type="joint_monitor"
+          output="screen"
+          args="--config $(arg config_file) --host $(arg host) --port $(arg port) --rate $(arg rate) --monitor-prefix $(arg monitor_topic_prefix) --record-dir $(arg record_dir)"/>
+  </group>
+
+  <!-- 6. 自动让位只读电机状态读取守护进程 -->
+  <group if="$(arg start_state_reader)">
+    <node name="state_reader_supervisor"
+          pkg="hightorque_rl_inference"
+          type="state_reader_supervisor"
+          output="screen">
+      <param name="config_file" value="$(arg config_file)"/>
+      <param name="rate" value="$(arg rate)"/>
+      <param name="monitor_topic_prefix" value="$(arg monitor_topic_prefix)"/>
+      <param name="rbt_state_topic" value="$(arg rbt_state_topic)"/>
+    </node>
+  </group>
+</launch>

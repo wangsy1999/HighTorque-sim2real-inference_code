@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Auto-yielding supervisor for the read-only HighTorque motor state reader.
+
+Keeps `hightorque_state_reader_node` running whenever `hightorque_rl_inference_node`
+is NOT running so `/hightorque_rl/monitor/state` and the web joint monitor stay live
+after the inference node exits.
+
+When `hightorque_rl_inference_node` starts, it calls `/hightorque_rl/state_reader/acquire`
+(std_srvs/Trigger) before opening `/dev/ttyACM*`; this supervisor stops the reader
+process cleanly and waits until its process has exited (guaranteeing serial ports are
+closed) before returning. Once `hightorque_rl_inference_node` exits, the supervisor
+automatically restarts `hightorque_state_reader_node`.
+"""
+
+import os
+from pathlib import Path
+import signal
+import subprocess
+import threading
+import time
+
+import rospy
+from std_srvs.srv import Trigger, TriggerResponse
+
+
+def _find_reader_executable():
+    """Locate hightorque_state_reader_node in devel/install space."""
+    proc = subprocess.run(
+        ["catkin_find", "--first-only", "--libexec", "hightorque_rl_inference", "hightorque_state_reader_node"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        universal_newlines=True,
+    )
+    if proc.returncode == 0 and proc.stdout.strip():
+        return proc.stdout.strip()
+    return None
+
+
+def _is_inference_node_running():
+    """Return True if any `hightorque_rl_inference_node` process exists in /proc."""
+    my_pid = os.getpid()
+    proc_root = Path("/proc")
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if pid == my_pid:
+            continue
+        try:
+            raw = (entry / "cmdline").read_bytes()
+        except OSError:
+            continue
+        if not raw:
+            continue
+        argv = [part.decode("utf-8", errors="ignore") for part in raw.split(b"\x00") if part]
+        if not argv:
+            continue
+        exe_name = os.path.basename(argv[0])
+        if exe_name == "hightorque_rl_inference_node":
+            return True
+    return False
+
+
+class StateReaderSupervisor:
+    def __init__(self):
+        self.config_file = rospy.get_param("~config_file", "")
+        self.rate_hz = float(rospy.get_param("~rate", 50.0))
+        self.monitor_prefix = rospy.get_param("~monitor_topic_prefix", "/hightorque_rl/monitor")
+        self.rbt_state_topic = rospy.get_param("~rbt_state_topic", "/hightorque_rl/monitor/state")
+        self.resume_delay = float(rospy.get_param("~resume_delay", 0.5))
+        self.acquire_grace = float(rospy.get_param("~acquire_grace", 4.0))
+
+        self.lock = threading.Lock()
+        self.proc = None
+        self.paused_until = 0.0
+        self.last_inference_seen = 0.0
+        self.last_restart_attempt = 0.0
+        self.stopping = False
+
+        self.reader_bin = _find_reader_executable()
+        if not self.reader_bin:
+            rospy.logwarn("[state_reader_supervisor] Could not pre-locate reader binary; will fall back to rosrun.")
+        else:
+            rospy.loginfo("[state_reader_supervisor] Reader binary: %s", self.reader_bin)
+
+        self.acquire_srv = rospy.Service(
+            "/hightorque_rl/state_reader/acquire", Trigger, self.handle_acquire
+        )
+        self.release_srv = rospy.Service(
+            "/hightorque_rl/state_reader/release", Trigger, self.handle_release
+        )
+
+    def _stop_reader_locked(self, timeout_sec=2.5):
+        proc = self.proc
+        if proc is None:
+            return
+        if proc.poll() is not None:
+            self.proc = None
+            return
+
+        rospy.loginfo("[state_reader_supervisor] Stopping read-only state reader (pid=%d)...", proc.pid)
+        try:
+            proc.send_signal(signal.SIGINT)
+        except OSError:
+            pass
+
+        deadline = time.monotonic() + timeout_sec
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                self.proc = None
+                return
+            time.sleep(0.05)
+
+        rospy.logwarn("[state_reader_supervisor] State reader did not exit on SIGINT; sending SIGTERM...")
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                self.proc = None
+                return
+            time.sleep(0.05)
+
+        rospy.logwarn("[state_reader_supervisor] Force-killing state reader (pid=%d).", proc.pid)
+        try:
+            proc.kill()
+            proc.wait(timeout=1.0)
+        except Exception:
+            pass
+        self.proc = None
+
+    def _start_reader_locked(self):
+        if self.stopping:
+            return
+        if self.proc is not None and self.proc.poll() is None:
+            return
+        now = time.monotonic()
+        if now - self.last_restart_attempt < 1.5:
+            return
+        self.last_restart_attempt = now
+
+        if self.reader_bin and os.path.isfile(self.reader_bin):
+            cmd = [self.reader_bin]
+        else:
+            cmd = ["rosrun", "hightorque_rl_inference", "hightorque_state_reader_node"]
+
+        cmd.append("__name:=hightorque_state_reader_node")
+        if self.config_file:
+            cmd.append("_config_file:={}".format(self.config_file))
+        cmd.append("_rate:={}".format(self.rate_hz))
+        cmd.append("_monitor_topic_prefix:={}".format(self.monitor_prefix))
+        cmd.append("_rbt_state_topic:={}".format(self.rbt_state_topic))
+
+        rospy.loginfo("[state_reader_supervisor] Starting read-only state reader...")
+        try:
+            self.proc = subprocess.Popen(cmd)
+        except OSError as exc:
+            rospy.logerr("[state_reader_supervisor] Failed to spawn state reader: %s", exc)
+            self.proc = None
+
+    def handle_acquire(self, _req):
+        with self.lock:
+            self.paused_until = time.monotonic() + self.acquire_grace
+            self._stop_reader_locked(timeout_sec=2.5)
+        return TriggerResponse(success=True, message="Read-only state reader stopped; motor bus free.")
+
+    def handle_release(self, _req):
+        with self.lock:
+            self.paused_until = 0.0
+        return TriggerResponse(success=True, message="Read-only state reader resume scheduled.")
+
+    def spin(self):
+        rate = rospy.Rate(5.0)
+        while not rospy.is_shutdown() and not self.stopping:
+            now = time.monotonic()
+            inference_alive = _is_inference_node_running()
+            with self.lock:
+                if inference_alive:
+                    self.last_inference_seen = now
+                    if self.proc is not None and self.proc.poll() is None:
+                        rospy.logwarn(
+                            "[state_reader_supervisor] Detected inference node running; stopping reader."
+                        )
+                        self._stop_reader_locked(timeout_sec=2.5)
+                else:
+                    if now >= self.paused_until and (now - self.last_inference_seen) >= self.resume_delay:
+                        if self.proc is None or self.proc.poll() is not None:
+                            self._start_reader_locked()
+            try:
+                rate.sleep()
+            except rospy.ROSInterruptException:
+                break
+
+        with self.lock:
+            self.stopping = True
+            self._stop_reader_locked(timeout_sec=2.5)
+
+
+def main():
+    rospy.init_node("state_reader_supervisor", anonymous=False)
+    supervisor = StateReaderSupervisor()
+
+    def _on_shutdown():
+        with supervisor.lock:
+            supervisor.stopping = True
+            supervisor._stop_reader_locked(timeout_sec=2.5)
+
+    rospy.on_shutdown(_on_shutdown)
+    supervisor.spin()
+
+
+if __name__ == "__main__":
+    main()

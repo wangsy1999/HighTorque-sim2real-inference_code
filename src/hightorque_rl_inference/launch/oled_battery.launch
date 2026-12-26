@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<launch>
+  <!-- 独立启动电源 BMS 与机身 OLED 串口屏节点（显示电量、IP、IMU 等状态） -->
+  <arg name="robot_param_file" default="$(find hightorque_rl_inference)/config/12dof_STM32H730_pi_lubancat_params.yaml"/>
+  <arg name="oled_port" default="/dev/ttyS4"/>
+
+  <rosparam file="$(arg robot_param_file)" command="load"/>
+
+  <node pkg="livelybot_power" type="power_node" name="power_node" output="screen"/>
+
+  <node pkg="livelybot_oled" type="livelybot_oled_node" name="livelybot_oled_node" output="screen">
+    <param name="oled_uart_dev_name" type="string" value="$(arg oled_port)"/>
+  </node>
+</launch>

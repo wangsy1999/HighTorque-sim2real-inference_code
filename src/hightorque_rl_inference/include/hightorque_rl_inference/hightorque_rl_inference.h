@@ -228,16 +228,20 @@ namespace hightorque_rl_inference
             ros::Time lastStateTime_;
             ros::Time lastImuTime_;
 
-            // 手柄按键/轴配置（在 init() 中一次性读取，避免控制循环内重复访问参数服务器）
-            int joyAxisLt_{2};
-            int joyAxisRt_{5};
-            int joyBtnStart_{7};
-            int joyBtnLb_{4};
-            int joyBtnRb_{5};
+            // 手柄按键/轴配置（Xbox 360 布局：A=0, X=2, BACK=6, START=7；在 init() 中一次性读取）
+            int joyBtnA_{0};
+            int joyBtnX_{2};
             int joyBtnBack_{6};
+            int joyBtnStart_{7};
             int joyVelXAxis_{1};
             int joyVelYAxis_{0};
             int joyVelYawAxis_{3};
+
+            // 手柄按键上升沿检测状态（防止长按重复触发及启动瞬间误触）
+            bool joyPrevInitialized_{false};
+            bool prevJoyBtnStart_{false};
+            bool prevJoyBtnX_{false};
+            bool prevJoyBtnA_{false};
 
             // 手柄与控制命令缓冲
             bool joyReady_{false};

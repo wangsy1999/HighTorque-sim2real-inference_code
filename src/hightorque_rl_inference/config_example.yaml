@@ -1,6 +1,6 @@
 ########################################   rl parameters   ########################################
 # Aligned with:
-#   - Training: lab3 / logs/rsl_rl/mini_pi_locomotion/2026-12-26_09-15-36 (MiniPi-12dof-Velocity)
+#   - Training: lab3 / logs/rsl_rl/mini_pi_locomotion/2026-12-26_10-58-56 (MiniPi-12dof-Velocity)
 #   - Hardware: Mini Pi 12-DoF (direct livelybot_serial::robot motor control)
 
 # 基本参数 (47 x 5 = 235; 若策略不含 gait_phase 则设 use_gait_phase: false, num_single_obs: 45 -> 225)

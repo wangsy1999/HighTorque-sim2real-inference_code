@@ -11,8 +11,8 @@
  * - In DRY-RUN mode (default on startup), motors stay completely relaxed (only reading
  *   feedback), while live robot joint states are published to `rbt_state_topic`
  *   ("/hightorque_rl/monitor/state") for the read-only web joint monitor.
- * - Real motor output is only energized after explicit handover ('9' / LT+RT+RB /
- *   control_cmd "enable") AND a fresh smoothstep reset ('P' / LT+RT+START / "reset").
+ * - Real motor output is only energized after explicit handover ('9' / Joy START /
+ *   control_cmd "enable") AND a fresh smoothstep reset ('P' / Joy X / "reset").
  * - Disarming, tilt/fault protection, or SIGINT/SIGTERM immediately applies damping
  *   protection (kp=0, kd=protect_kd) before relaxing/stopping motors.
  *
@@ -40,6 +40,7 @@
 #include <mutex>
 #include <ros/package.h>
 #include <sstream>
+#include <std_srvs/Trigger.h>
 #include <yaml-cpp/yaml.h>
 
 namespace hightorque_rl_inference
@@ -905,16 +906,32 @@ namespace hightorque_rl_inference
 
         std::string joyTopic = "/joy";
         nh_->param<std::string>("joy_topic", joyTopic, joyTopic);
-        nh_->param("joy_axis2", joyAxisLt_, joyAxisLt_);
-        nh_->param("joy_axis5", joyAxisRt_, joyAxisRt_);
-        nh_->param("joy_button_start", joyBtnStart_, joyBtnStart_);
-        nh_->param("joy_button_lb", joyBtnLb_, joyBtnLb_);
-        nh_->param("joy_button_rb", joyBtnRb_, joyBtnRb_);
+        nh_->param("joy_button_a", joyBtnA_, joyBtnA_);
+        nh_->param("joy_button_x", joyBtnX_, joyBtnX_);
         nh_->param("joy_button_back", joyBtnBack_, joyBtnBack_);
+        nh_->param("joy_button_start", joyBtnStart_, joyBtnStart_);
         nh_->param("joy_vel_x_axis", joyVelXAxis_, joyVelXAxis_);
         nh_->param("joy_vel_y_axis", joyVelYAxis_, joyVelYAxis_);
         nh_->param("joy_vel_yaw_axis", joyVelYawAxis_, joyVelYawAxis_);
         joySub_ = nh_->subscribe(joyTopic, 10, &HighTorqueRLInference::joyCallback, this);
+
+        // 若常驻只读状态读取守护进程正在运行，先请其释放电机串口 (/dev/ttyACM*)
+        if (ros::service::exists("/hightorque_rl/state_reader/acquire", false))
+        {
+            ROS_INFO("Requesting state_reader_supervisor to release motor serial bus...");
+            std_srvs::Trigger srv;
+            if (ros::service::call("/hightorque_rl/state_reader/acquire", srv) && srv.response.success)
+            {
+                ROS_INFO("Motor serial bus released by state_reader_supervisor (%s).",
+                         srv.response.message.c_str());
+                std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            }
+            else
+            {
+                ROS_WARN("Failed to acquire motor bus from state_reader_supervisor: %s",
+                         srv.response.message.c_str());
+            }
+        }
 
         if (!initDirectSdk())
         {
@@ -1289,7 +1306,7 @@ namespace hightorque_rl_inference
         outputEnabled_ = true;
 
         ROS_WARN("Command output ENABLED (REAL). Dry-run preview cleared; state -> NOT_READY. "
-                 "Trigger reset (P / LT+RT+START / control_cmd 'reset') from measured pose before STANDBY/RUNNING.");
+                 "Trigger reset (P / Joy X / control_cmd 'reset') from measured pose before STANDBY/RUNNING.");
     }
 
     void HighTorqueRLInference::disableRealOutput()
@@ -1407,7 +1424,7 @@ namespace hightorque_rl_inference
         else
         {
             ROS_WARN("Policy requires completed reset (STANDBY). Current state: %s. "
-                     "Trigger reset first (P / LT+RT+START / control_cmd 'reset').",
+                     "Trigger reset first (P / Joy X / control_cmd 'reset').",
                      stateToString(currentState_));
         }
     }
@@ -1547,45 +1564,65 @@ namespace hightorque_rl_inference
             return;
         }
 
-        bool ltPressed = (joyAxisLt_ >= 0 && joyAxisLt_ < static_cast<int>(joyMsg_.axes.size())) &&
-                         (std::abs(joyMsg_.axes[static_cast<size_t>(joyAxisLt_)]) > 0.8);
-        bool rtPressed = (joyAxisRt_ >= 0 && joyAxisRt_ < static_cast<int>(joyMsg_.axes.size())) &&
-                         (std::abs(joyMsg_.axes[static_cast<size_t>(joyAxisRt_)]) > 0.8);
         bool startPressed = (joyBtnStart_ >= 0 && joyBtnStart_ < static_cast<int>(joyMsg_.buttons.size())) &&
                             (joyMsg_.buttons[static_cast<size_t>(joyBtnStart_)] == 1);
-        bool lbPressed = (joyBtnLb_ >= 0 && joyBtnLb_ < static_cast<int>(joyMsg_.buttons.size())) &&
-                         (joyMsg_.buttons[static_cast<size_t>(joyBtnLb_)] == 1);
-        bool rbPressed = (joyBtnRb_ >= 0 && joyBtnRb_ < static_cast<int>(joyMsg_.buttons.size())) &&
-                         (joyMsg_.buttons[static_cast<size_t>(joyBtnRb_)] == 1);
+        bool xPressed = (joyBtnX_ >= 0 && joyBtnX_ < static_cast<int>(joyMsg_.buttons.size())) &&
+                        (joyMsg_.buttons[static_cast<size_t>(joyBtnX_)] == 1);
+        bool aPressed = (joyBtnA_ >= 0 && joyBtnA_ < static_cast<int>(joyMsg_.buttons.size())) &&
+                        (joyMsg_.buttons[static_cast<size_t>(joyBtnA_)] == 1);
         bool backPressed = (joyBtnBack_ >= 0 && joyBtnBack_ < static_cast<int>(joyMsg_.buttons.size())) &&
                            (joyMsg_.buttons[static_cast<size_t>(joyBtnBack_)] == 1);
 
-        // LT+RT+BACK 急停卸力不设 1s 防抖，随时即时响应
-        if (ltPressed && rtPressed && backPressed)
+        // BACK 急停阻尼停机并退出节点（不设防抖，随时即时响应）
+        if (backPressed)
         {
-            if (outputEnabled_ || currentState_ != NOT_READY)
+            prevJoyBtnStart_ = startPressed;
+            prevJoyBtnX_ = xPressed;
+            prevJoyBtnA_ = aPressed;
+            joyPrevInitialized_ = true;
+            ROS_WARN("Joystick BACK pressed: damping stop and exiting inference node...");
+            if (directMotorMode_.load() == DIRECT_ACTIVE)
             {
-                lastTrigger = ros::Time::now();
-                disableRealOutput();
+                std::lock_guard<std::mutex> dlk(dampingMutex_);
+                dampingUntil_ = ros::Time(0);
+                directMotorMode_.store(DIRECT_DAMPING);
             }
+            quit_.store(true);
             return;
         }
 
-        if ((ros::Time::now() - lastTrigger).toSec() > 1.0)
+        if (!joyPrevInitialized_)
         {
-            if (ltPressed && rtPressed && rbPressed)
+            prevJoyBtnStart_ = startPressed;
+            prevJoyBtnX_ = xPressed;
+            prevJoyBtnA_ = aPressed;
+            joyPrevInitialized_ = true;
+            return;
+        }
+
+        const bool startRising = startPressed && !prevJoyBtnStart_;
+        const bool xRising = xPressed && !prevJoyBtnX_;
+        const bool aRising = aPressed && !prevJoyBtnA_;
+
+        prevJoyBtnStart_ = startPressed;
+        prevJoyBtnX_ = xPressed;
+        prevJoyBtnA_ = aPressed;
+
+        if ((ros::Time::now() - lastTrigger).toSec() > 0.5)
+        {
+            if (startRising)
             {
                 lastTrigger = ros::Time::now();
                 enableRealOutput();
                 return;
             }
-            if (ltPressed && rtPressed && startPressed)
+            if (xRising)
             {
                 lastTrigger = ros::Time::now();
                 beginReset();
                 return;
             }
-            if (ltPressed && rtPressed && lbPressed)
+            if (aRising)
             {
                 lastTrigger = ros::Time::now();
                 toggleRunning();
@@ -1676,8 +1713,8 @@ namespace hightorque_rl_inference
 
         ROS_INFO("Ready. Backend: direct_sdk (livelybot_serial) | Mode: %s | State: NOT_READY",
                  outputEnabled_ ? "REAL OUTPUT" : "DRY RUN (output OFF)");
-        ROS_INFO("  Joystick : LT+RT+RB=enable real output, LT+RT+BACK=disarm/E-stop to dry-run, "
-                 "LT+RT+START=reset->STANDBY, LT+RT+LB=STANDBY<->RUNNING");
+        ROS_INFO("  Joystick : START=enable real output, X=reset->STANDBY, "
+                 "A=STANDBY<->RUNNING, BACK=damping stop & exit");
         if (keyboard && keyboard->isActive())
         {
             ROS_INFO("  Keyboard : 9=enable real output, P=reset->STANDBY, R=STANDBY<->RUNNING, "
