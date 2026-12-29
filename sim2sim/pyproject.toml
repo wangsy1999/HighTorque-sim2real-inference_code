@@ -1,0 +1,11 @@
+[project]
+name = "hightorque-sim2sim"
+version = "0.1.0"
+description = "ROS-independent Mini Pi MuJoCo Sim2Sim backed by shared C++ PolicyCore"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+    "mujoco>=3.2.0",
+    "onnxruntime>=1.18.0",
+    "numpy>=1.26.0",
+    "pyyaml>=6.0",
+]

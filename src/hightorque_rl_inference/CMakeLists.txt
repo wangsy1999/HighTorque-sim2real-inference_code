@@ -50,6 +50,7 @@ link_directories(${CMAKE_CURRENT_SOURCE_DIR}/lib)
 set(INFERENCE_LIBS rknnrt)
 
 add_library(${PROJECT_NAME}
+  src/policy_core.cpp
   src/hightorque_rl_inference.cpp
 )
 

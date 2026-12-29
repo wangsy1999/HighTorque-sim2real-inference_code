@@ -136,4 +136,6 @@ Desktop.ini
 # Build artifacts
 *.bag
 *.rviz~
+sim2sim/build/
+sim2sim/.venv/
 
