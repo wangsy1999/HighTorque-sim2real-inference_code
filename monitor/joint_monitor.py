@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Standalone read-only ROS1 subscriber and local web joint monitor for HighTorque robots.
+"""Standalone read-only UDP telemetry subscriber and local web joint monitor for HighTorque robots.
 
 Inspired by wangsy1999/g1_deploy/apps/monitor/joint_monitor.py.
-This monitor ONLY subscribes to ROS topics; it never creates any publisher or sends
-any motion control command.
+Zero ROS dependencies: listens for JSON datagrams over loopback UDP (default 127.0.0.1:19870)
+and never sends any motion control command.
 """
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,8 +11,10 @@ import json
 import math
 from pathlib import Path
 import shutil
+import socket
 import threading
 import time
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 if __package__:
@@ -325,13 +327,73 @@ class JointMonitor:
         imu_fresh = imu_age is not None and imu_age < 500.0 and self.imu is not None
         state["imu"] = self.imu if imu_fresh else None
         state["imu_meta"] = {
-            "topic": "/imu/data",
+            "topic": "udp:imu",
             "age_ms": None if imu_age is None else round(imu_age, 1),
             "fresh": imu_fresh,
             "valid": self.imu is not None,
             "samples": self.imu_count,
         }
         return state
+
+    def on_udp_packet(self, payload):
+        """Ingest one JSON telemetry packet emitted by MonitorTelemetryUdp."""
+        if not isinstance(payload, dict):
+            return
+        msg_type = payload.get("type")
+        if msg_type == "state":
+            q = payload.get("q")
+            dq = payload.get("dq") or []
+            tau = payload.get("tau") or []
+            if isinstance(q, list):
+                self.on_state(SimpleNamespace(position=q, velocity=dq, effort=tau))
+        elif msg_type == "target":
+            q = payload.get("q")
+            if isinstance(q, list):
+                self.on_target(SimpleNamespace(position=q, velocity=[]))
+        elif msg_type == "dry_target":
+            q = payload.get("q")
+            if isinstance(q, list):
+                self.on_dry_target(SimpleNamespace(position=q, velocity=[]))
+        elif msg_type == "enable":
+            enabled = bool(payload.get("enabled", False))
+            state_name = str(payload.get("state") or "")
+            cmd_vel = payload.get("cmd_vel") or [0.0, 0.0, 0.0]
+            self.on_enable(
+                SimpleNamespace(
+                    header=SimpleNamespace(frame_id=state_name),
+                    position=[1.0 if enabled else 0.0] * len(self.names),
+                    velocity=cmd_vel,
+                )
+            )
+        elif msg_type == "imu":
+            quat = payload.get("quat")
+            gyro = payload.get("gyro")
+            accel = payload.get("accel")
+            ori = (
+                SimpleNamespace(w=quat[0], x=quat[1], y=quat[2], z=quat[3])
+                if isinstance(quat, list) and len(quat) >= 4
+                else None
+            )
+            ang = (
+                SimpleNamespace(x=gyro[0], y=gyro[1], z=gyro[2])
+                if isinstance(gyro, list) and len(gyro) >= 3
+                else None
+            )
+            acc = (
+                SimpleNamespace(x=accel[0], y=accel[1], z=accel[2])
+                if isinstance(accel, list) and len(accel) >= 3
+                else None
+            )
+            self.on_imu(SimpleNamespace(orientation=ori, angular_velocity=ang, linear_acceleration=acc))
+        elif msg_type == "cmd_vel":
+            vel = payload.get("vel")
+            if isinstance(vel, list) and len(vel) >= 3:
+                self.on_cmd_vel(
+                    SimpleNamespace(
+                        linear=SimpleNamespace(x=vel[0], y=vel[1]),
+                        angular=SimpleNamespace(z=vel[2]),
+                    )
+                )
 
     def on_imu(self, msg):
         data = read_ros_imu(msg)
@@ -492,7 +554,7 @@ class JointMonitor:
 
 
 def load_config_defaults(config_path):
-    """Optionally read num_actions, joint_names, monitor_topic_prefix, rbt_state_topic from YAML."""
+    """Optionally read num_actions, joint_names, kp, kd from YAML."""
     if not config_path:
         return {}
     try:
@@ -508,24 +570,20 @@ def load_config_defaults(config_path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="HighTorque ROS1 read-only web joint monitor")
+    parser = argparse.ArgumentParser(description="HighTorque zero-ROS read-only web joint monitor")
     parser.add_argument("--config", type=Path, help="Optional YAML config (e.g. config_example.yaml)")
-    parser.add_argument("--state-topic", default=None, help="Measured robot state topic (default: from config or <monitor-prefix>/state)")
-    parser.add_argument("--imu-topic", default="/imu/data")
-    parser.add_argument("--cmd-vel-topic", default="/cmd_vel")
-    parser.add_argument("--monitor-prefix", default=None, help="Monitor telemetry prefix (default: /hightorque_rl/monitor)")
+    parser.add_argument("--udp-host", default="127.0.0.1", help="UDP bind host for telemetry (default: 127.0.0.1)")
+    parser.add_argument("--udp-port", type=int, default=19870, help="UDP bind port for telemetry (default: 19870)")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--rate", type=float, default=50.0, help="ROS sampling limit in Hz (default: 50)")
+    parser.add_argument("--rate", type=float, default=50.0, help="Sampling limit in Hz (default: 50)")
     parser.add_argument("--record-dir", type=Path, help="CSV directory (default: ~/logs)")
     args, _ = parser.parse_known_args()
 
-    if not 1 <= args.port <= 65535 or not math.isfinite(args.rate) or args.rate <= 0:
-        parser.error("rate must be positive; port must be 1..65535")
+    if not 1 <= args.port <= 65535 or not 1 <= args.udp_port <= 65535 or not math.isfinite(args.rate) or args.rate <= 0:
+        parser.error("rate must be positive; ports must be 1..65535")
 
     cfg = load_config_defaults(args.config)
-    monitor_prefix = (args.monitor_prefix or cfg.get("monitor_topic_prefix") or "/hightorque_rl/monitor").rstrip("/")
-    state_topic = args.state_topic or cfg.get("rbt_state_topic") or f"{monitor_prefix}/state"
     num_actions = int(cfg.get("num_actions", len(DEFAULT_JOINT_NAMES)))
     cfg_names = cfg.get("joint_names")
     if isinstance(cfg_names, list) and len(cfg_names) == num_actions:
@@ -533,11 +591,6 @@ def main():
     else:
         joint_names = default_joint_names(num_actions)
 
-    import rospy
-    from geometry_msgs.msg import Twist
-    from sensor_msgs.msg import Imu, JointState
-
-    rospy.init_node("hightorque_joint_monitor", anonymous=True, disable_signals=True)
     monitor = JointMonitor(
         host=args.host,
         port=args.port,
@@ -548,29 +601,31 @@ def main():
         kd=cfg.get("kd"),
     )
 
-    subscribers = [
-        rospy.Subscriber(state_topic, JointState, monitor.on_state, queue_size=10),
-        rospy.Subscriber(args.imu_topic, Imu, monitor.on_imu, queue_size=10),
-        rospy.Subscriber(f"{monitor_prefix}/target", JointState, monitor.on_target, queue_size=10),
-        rospy.Subscriber(f"{monitor_prefix}/dry_run_target", JointState, monitor.on_dry_target, queue_size=10),
-        rospy.Subscriber(f"{monitor_prefix}/enable", JointState, monitor.on_enable, queue_size=10),
-        rospy.Subscriber(args.cmd_vel_topic, Twist, monitor.on_cmd_vel, queue_size=10),
-    ]
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind((args.udp_host, args.udp_port))
+    sock.settimeout(0.2)
 
     try:
         monitor.start()
         print(
-            f"Subscribed (read-only): state={state_topic}, "
-            f"imu={args.imu_topic}, monitor={monitor_prefix}/*. Ctrl+C to exit.",
+            f"Listening (read-only, 0-ROS) on udp://{args.udp_host}:{args.udp_port}. Ctrl+C to exit.",
             flush=True,
         )
-        while not rospy.is_shutdown():
-            time.sleep(0.2)
+        while True:
+            try:
+                raw, _ = sock.recvfrom(65535)
+            except socket.timeout:
+                continue
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            monitor.on_udp_packet(payload)
     except KeyboardInterrupt:
         pass
     finally:
-        for subscriber in subscribers:
-            subscriber.unregister()
+        sock.close()
         monitor.close()
 
 

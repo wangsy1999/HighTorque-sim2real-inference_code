@@ -147,6 +147,22 @@ class DryRunAndTargetPrecedenceTests(unittest.TestCase):
                 self.assertAlmostEqual(snap["joints"][0]["q_target"], -0.2)
                 self.assertTrue(snap["joints"][0]["active"])
                 self.assertAlmostEqual(snap["joints"][0]["tau"], 1.25)
+
+                # Verify zero-ROS UDP JSON packet ingestion
+                monitor.next_capture = 0.0
+                monitor.on_udp_packet({"type": "enable", "enabled": False, "state": "RUNNING", "cmd_vel": [0.2, -0.1, 0.05]})
+                monitor.on_udp_packet({"type": "dry_target", "state": "RUNNING", "q": [0.35] * 12})
+                monitor.on_udp_packet({"type": "imu", "quat": [1.0, 0.0, 0.0, 0.0], "gyro": [0.01, 0.02, 0.03], "accel": [0.0, 0.0, 9.81]})
+                monitor.on_udp_packet({"type": "state", "q": [0.05] * 12, "dq": [0.1] * 12, "tau": [0.5] * 12})
+                with monitor.lock:
+                    snap = monitor.snapshot_locked()
+                self.assertTrue(snap["dry_run"])
+                self.assertFalse(snap["output_enabled"])
+                self.assertEqual(snap["controller_state"], "RUNNING")
+                self.assertEqual(snap["cmd_vel"], [0.2, -0.1, 0.05])
+                self.assertAlmostEqual(snap["joints"][0]["q"], 0.05)
+                self.assertAlmostEqual(snap["joints"][0]["q_target"], 0.35)
+                self.assertAlmostEqual(snap["joints"][0]["tau"], 0.5)
             finally:
                 monitor.close()
 

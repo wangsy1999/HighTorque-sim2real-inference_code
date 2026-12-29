@@ -1,48 +1,31 @@
 /**
  * @file main.cpp
- * @brief Entry point for HighTorque RL inference node
- *        高擎机电强化学习推理节点入口
- *
- * This file contains the main function that initializes the ROS node and
- * creates the HighTorqueRLInference object. It handles signal interrupts (Ctrl+C)
- * for graceful shutdown with a bounded teardown watchdog so that a blocked
- * livelybot_serial::~robot() / set_stop() thread join can never hang exit.
- *
- * @author 高擎机电 (HighTorque Robotics)
- * @date 2025
- * @copyright Copyright (c) 2025 高擎机电 (HighTorque Robotics)
+ * @brief Entry point for zero-ROS HighTorque RL inference executable.
  */
 
 #include "hightorque_rl_inference/hightorque_rl_inference.h"
+
 #include <atomic>
-#include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <limits.h>
 #include <signal.h>
-#include <thread>
+#include <string>
 #include <unistd.h>
 
-std::shared_ptr<hightorque_rl_inference::HighTorqueRLInference> g_demo;
-static std::atomic<int> g_signalCount{0};
-static std::atomic<bool> g_inTeardown{false};
-static std::atomic<bool> g_teardownDone{false};
+namespace
+{
 
-/**
- * @brief Signal handler for graceful shutdown
- *        优雅关闭的信号处理器
- *
- * @param sig Signal number / 信号编号
- */
+std::shared_ptr<hightorque_rl_inference::HighTorqueRLInference> g_app;
+std::atomic<int> g_signalCount{0};
+
 void signalHandler(int sig)
 {
     int count = g_signalCount.fetch_add(1) + 1;
-    if (g_demo)
+    if (g_app)
     {
-        g_demo->requestStop();
-    }
-    if (count >= 2 && g_inTeardown.load())
-    {
-        // Motors are already damped & zero-torqued; exit immediately if user hits Ctrl+C again.
-        _exit(0);
+        g_app->requestStop();
     }
     if (count >= 3)
     {
@@ -51,85 +34,130 @@ void signalHandler(int sig)
     (void)sig;
 }
 
-static void startTeardownWatchdog(int timeoutMs)
+std::string findDefaultPackageDir(const char* argv0)
 {
-    g_teardownDone.store(false);
-    std::thread([timeoutMs]() {
-        const int steps = std::max(1, timeoutMs / 10);
-        for (int i = 0; i < steps; ++i)
+    char resolved[PATH_MAX];
+    if (argv0 && ::realpath(argv0, resolved))
+    {
+        std::string cur(resolved);
+        for (int i = 0; i < 4; ++i)
         {
-            if (g_teardownDone.load())
+            const size_t slash = cur.rfind('/');
+            if (slash == std::string::npos || slash == 0) break;
+            cur.resize(slash);
+            std::string candidate = cur + "/src/hightorque_rl_inference/config_example.yaml";
+            if (::access(candidate.c_str(), R_OK) == 0)
             {
-                return;
+                return cur + "/src/hightorque_rl_inference";
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            candidate = cur + "/config_example.yaml";
+            if (::access(candidate.c_str(), R_OK) == 0)
+            {
+                return cur;
+            }
         }
-        if (!g_teardownDone.load())
-        {
-            std::fprintf(stderr,
-                         "\n[WARN] livelybot_serial teardown timed out after %.1f s "
-                         "(motors already damped & stopped); forcing clean exit.\n",
-                         static_cast<double>(timeoutMs) / 1000.0);
-            std::fflush(stdout);
-            std::fflush(stderr);
-            _exit(0);
-        }
-    }).detach();
+    }
+    if (::access("src/hightorque_rl_inference/config_example.yaml", R_OK) == 0)
+    {
+        return "src/hightorque_rl_inference";
+    }
+    return ".";
 }
 
-/**
- * @brief Main entry point
- *        主入口点
- *
- * @param argc Argument count / 参数数量
- * @param argv Argument values / 参数值
- * @return int Exit code / 退出代码
- */
+void printUsage(const char* prog)
+{
+    std::printf(
+        "Usage: %s [options]\n"
+        "  --config <path>          RL policy config YAML (default: <pkg>/config_example.yaml)\n"
+        "  --robot-param <path>     Motor/CANboard YAML (default: <pkg>/config/12dof_STM32H730_pi_lubancat_params.yaml)\n"
+        "  --policy-dir <dir>       Directory containing .rknn policy files (default: <pkg>/policy)\n"
+        "  --imu-source <mode>      auto | udp | serial (default: auto)\n"
+        "  --imu-port <dev>         Yesense IMU serial device (default: /dev/ttyS7)\n"
+        "  --imu-baud <baud>        Yesense IMU baudrate (default: 460800)\n"
+        "  --joy-dev <dev>          Linux joystick device (default: /dev/input/js0)\n"
+        "  --no-joy                 Disable joystick input\n"
+        "  --dry-run / --real       Override startup dry_run mode\n"
+        "  --auto-dry-run           Automatically run reset + policy preview in dry-run\n"
+        "  --lock-dry-run           Set allow_real_output=false\n"
+        "  --no-keyboard            Disable TTY keyboard input\n"
+        "  --reset-duration <sec>   Override smoothstep reset duration\n"
+        "  --monitor-host <ip>      Monitor UDP host (default: 127.0.0.1)\n"
+        "  --monitor-port <port>    Monitor UDP port (default: 19870)\n"
+        "  --cmd-port <port>        Control command UDP port (default: 19871)\n"
+        "  --imu-udp-port <port>    Loopback IMU UDP port (default: 19872)\n"
+        "  --bus-ctrl-port <port>   robot_base bus acquire/release UDP port (default: 19873)\n"
+        "  -h, --help               Show this help\n",
+        prog);
+}
+
+} // namespace
+
 int main(int argc, char** argv)
 {
-    ROS_INFO("=== Main function started ===");
-    ros::init(argc, argv, "hightorque_rl_inference_node", ros::init_options::NoSigintHandler);
-    auto nh = std::make_shared<ros::NodeHandle>("~");
-    ROS_INFO("ROS node initialized");
+    using namespace hightorque_rl_inference;
+
+    const std::string pkgDir = findDefaultPackageDir(argc > 0 ? argv[0] : nullptr);
+    RuntimeOptions opts;
+    opts.configFile = pkgDir + "/config_example.yaml";
+    opts.robotParamFile = pkgDir + "/config/12dof_STM32H730_pi_lubancat_params.yaml";
+    opts.policyDir = pkgDir + "/policy";
+
+    for (int i = 1; i < argc; ++i)
+    {
+        const std::string arg(argv[i]);
+        auto nextVal = [&](const char* flag) -> std::string {
+            if (i + 1 >= argc)
+            {
+                std::fprintf(stderr, "Missing value for %s\n", flag);
+                std::exit(2);
+            }
+            return std::string(argv[++i]);
+        };
+
+        if (arg == "-h" || arg == "--help") { printUsage(argv[0]); return 0; }
+        else if (arg == "--config")         opts.configFile = nextVal("--config");
+        else if (arg == "--robot-param")    opts.robotParamFile = nextVal("--robot-param");
+        else if (arg == "--policy-dir")     opts.policyDir = nextVal("--policy-dir");
+        else if (arg == "--imu-source")     opts.imuSource = nextVal("--imu-source");
+        else if (arg == "--imu-port")       opts.imuPort = nextVal("--imu-port");
+        else if (arg == "--imu-baud")       opts.imuBaudrate = static_cast<uint32_t>(std::stoul(nextVal("--imu-baud")));
+        else if (arg == "--joy-dev")        opts.joyDevice = nextVal("--joy-dev");
+        else if (arg == "--no-joy")         opts.enableJoystick = false;
+        else if (arg == "--dry-run")        { opts.hasDryRunOverride = true; opts.dryRunOverride = true; }
+        else if (arg == "--real")           { opts.hasDryRunOverride = true; opts.dryRunOverride = false; }
+        else if (arg == "--auto-dry-run")   { opts.hasAutoDryRunOverride = true; opts.autoDryRunOverride = true; }
+        else if (arg == "--lock-dry-run")   { opts.hasAllowRealOverride = true; opts.allowRealOverride = false; }
+        else if (arg == "--no-keyboard")    { opts.hasKeyboardOverride = true; opts.keyboardOverride = false; }
+        else if (arg == "--reset-duration") opts.resetDurationOverride = std::stod(nextVal("--reset-duration"));
+        else if (arg == "--monitor-host")   opts.monitorHost = nextVal("--monitor-host");
+        else if (arg == "--monitor-port")   opts.monitorPort = static_cast<uint16_t>(std::stoi(nextVal("--monitor-port")));
+        else if (arg == "--cmd-port")       opts.cmdPort = static_cast<uint16_t>(std::stoi(nextVal("--cmd-port")));
+        else if (arg == "--imu-udp-port")   opts.imuUdpPort = static_cast<uint16_t>(std::stoi(nextVal("--imu-udp-port")));
+        else if (arg == "--bus-ctrl-port")  opts.busCtrlPort = static_cast<uint16_t>(std::stoi(nextVal("--bus-ctrl-port")));
+        else
+        {
+            std::fprintf(stderr, "Unknown argument: %s\n", arg.c_str());
+            printUsage(argv[0]);
+            return 2;
+        }
+    }
 
     signal(SIGINT, signalHandler);
     signal(SIGTERM, signalHandler);
-    ROS_INFO("Signal handlers registered (SIGINT/SIGTERM)");
 
-    g_demo = std::make_shared<hightorque_rl_inference::HighTorqueRLInference>(nh);
-    ROS_INFO("HighTorqueRLInference object created");
-
-    if (!g_demo->init())
+    std::printf("=== HighTorque RL Inference (0-ROS Native C++) ===\n");
+    g_app = std::make_shared<HighTorqueRLInference>(opts);
+    if (!g_app->init())
     {
-        ROS_ERROR("Initialization failed!");
-        g_inTeardown.store(true);
-        g_demo->stopControlAndDamp();
-        startTeardownWatchdog(1500);
-        g_demo->stopMotors();
-        ros::shutdown();
-        g_demo.reset();
-        g_teardownDone.store(true);
-        return -1;
+        std::fprintf(stderr, "[ERROR] Initialization failed!\n");
+        g_app->stop();
+        g_app.reset();
+        return 1;
     }
-    ROS_INFO("Initialization successful, starting run loop");
 
-    g_demo->run();
-
-    // run() has already restored terminal settings, stopped pdThread_,
-    // applied protective damping + zero-torque frame, and released RKNN.
-    g_inTeardown.store(true);
-    startTeardownWatchdog(1500);
-
-    ROS_INFO("[shutdown 1/3] Sending motor stop (rb_->set_stop)...");
-    g_demo->stopMotors();
-
-    ROS_INFO("[shutdown 2/3] Shutting down ROS...");
-    ros::shutdown();
-
-    ROS_INFO("[shutdown 3/3] Releasing livelybot_serial::robot (~robot)...");
-    g_demo.reset();
-
-    g_teardownDone.store(true);
-    ROS_INFO("=== Main function completed ===");
+    g_app->run();
+    g_app->stop();
+    g_app.reset();
+    std::printf("=== HighTorque RL Inference exited cleanly ===\n");
     return 0;
 }
