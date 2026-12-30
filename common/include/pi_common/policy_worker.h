@@ -4,10 +4,13 @@
 
 #pragma once
 
+#include "pi_common/sys_utils.h"
+
 #include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdio>
 #include <exception>
 #include <functional>
 #include <mutex>
@@ -41,18 +44,26 @@ public:
         Target target;
         Clock::time_point inputAt;
         Clock::time_point completedAt;
+        double inferMs{0.0};
     };
 
     using StepFn = std::function<Target(const Observation&, const Velocity&)>;
     using ResetFn = std::function<void()>;
+    using OnTargetFn = std::function<void(const Target&)>;
 
     PolicyWorker(StepFn stepFn,
                  ResetFn resetFn,
-                 Clock::duration updatePeriod = std::chrono::milliseconds(20))
+                 Clock::duration updatePeriod = std::chrono::milliseconds(20),
+                 OnTargetFn onTargetFn = nullptr,
+                 int rtPriority = 0,
+                 const char* threadName = nullptr)
         : step_(std::move(stepFn)),
           reset_(std::move(resetFn)),
+          onTarget_(std::move(onTargetFn)),
           period_(validPeriod(updatePeriod)),
           targetTimeout_(3 * period_),
+          rtPriority_(rtPriority),
+          threadName_(threadName),
           thread_([this] { run(); })
     {
     }
@@ -132,6 +143,12 @@ private:
 
     void run()
     {
+        if (rtPriority_ > 0)
+        {
+            std::string rtNote;
+            if (!setCurrentThreadRealtime(rtPriority_, threadName_, &rtNote))
+                std::fprintf(stderr, "[WARN] %s\n", rtNote.c_str());
+        }
         std::unique_lock<std::mutex> lk(mutex_);
         uint64_t resetActivationId = 0;
         Clock::time_point nextDeadline{};
@@ -191,10 +208,12 @@ private:
                     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(period_).count();
                     throw std::runtime_error("Policy inference exceeded " + std::to_string(ms) + " ms period");
                 }
+                const double inferMs = std::chrono::duration<double, std::milli>(completed - started).count();
                 lk.lock();
                 if (activationId_ == activationId && active_ && !closed_)
                 {
-                    result_ = Result{std::move(target), inputAt, completed};
+                    result_ = Result{std::move(target), inputAt, completed, inferMs};
+                    if (onTarget_) onTarget_(result_->target);
                 }
             }
             catch (...)
@@ -217,8 +236,11 @@ private:
 
     StepFn step_;
     ResetFn reset_;
+    OnTargetFn onTarget_;
     const Clock::duration period_;
     const Clock::duration targetTimeout_;
+    int rtPriority_{0};
+    const char* threadName_{nullptr};
 
     std::mutex mutex_;
     std::condition_variable changed_;

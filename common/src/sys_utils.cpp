@@ -5,11 +5,17 @@
 #include "pi_common/sys_utils.h"
 #include "pi_common/udp_transport.h"
 
+#include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
+#include <sched.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -41,6 +47,50 @@ std::string findRepoRoot(const char* argv0)
     }
     if (::access("apps/locomotion/config/pi_locomotion.json", R_OK) == 0) return ".";
     return "";
+}
+
+bool lockProcessMemory(std::string* noteOut)
+{
+    if (::mlockall(MCL_CURRENT | MCL_FUTURE) == 0)
+    {
+        if (noteOut) *noteOut = "mlockall(MCL_CURRENT|MCL_FUTURE) enabled";
+        return true;
+    }
+    if (noteOut)
+    {
+        *noteOut = std::string("mlockall skipped (") + std::strerror(errno) +
+                   "; grant CAP_IPC_LOCK or run with sudo for hard RT)";
+    }
+    return false;
+}
+
+bool setCurrentThreadRealtime(int priority, const char* threadName, std::string* noteOut)
+{
+    if (threadName && threadName[0] != '\0')
+    {
+        ::pthread_setname_np(::pthread_self(), threadName);
+    }
+    const int minPrio = ::sched_get_priority_min(SCHED_FIFO);
+    const int maxPrio = ::sched_get_priority_max(SCHED_FIFO);
+    struct sched_param sp{};
+    sp.sched_priority = std::clamp(priority, minPrio > 0 ? minPrio : 1, maxPrio > 0 ? maxPrio : 99);
+    const int rc = ::pthread_setschedparam(::pthread_self(), SCHED_FIFO, &sp);
+    if (rc == 0)
+    {
+        if (noteOut)
+        {
+            *noteOut = std::string(threadName ? threadName : "thread") +
+                       " SCHED_FIFO prio=" + std::to_string(sp.sched_priority);
+        }
+        return true;
+    }
+    if (noteOut)
+    {
+        *noteOut = std::string(threadName ? threadName : "thread") + " SCHED_FIFO prio=" +
+                   std::to_string(sp.sched_priority) + " skipped (" + std::strerror(rc) +
+                   "; grant CAP_SYS_NICE or run with sudo)";
+    }
+    return false;
 }
 
 bool ensureBaseRunning(const std::string& configFile,

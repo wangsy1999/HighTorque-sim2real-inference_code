@@ -107,7 +107,7 @@ header{display:flex;justify-content:space-between;align-items:center;gap:20px;fl
 <footer>
   网页仅用于查看和记录数据，不发送任何运动控制指令（0-ROS 本地 UDP 遥测，默认 <code>127.0.0.1:19870</code>）。
   推理节点默认以空跑模式（<code>--dry-run</code>）启动：未使能真实输出时显示 <strong>OFF · 空跑</strong>，虚线为策略实时计算的预览目标，不向电机下发任何力矩指令。
-  按键盘 <code>9</code>、手柄 <code>START</code> 或发送 UDP 命令 <code>enable</code> 显式接管后，会清空空跑状态并退回 <code>NOT_READY</code>，需重新触发复位（<code>P</code> / 手柄 <code>X</code>）后方可进入 <code>STANDBY</code> / <code>RUNNING</code> 真实输出。
+  按键盘 <code>9</code> 或手柄 <code>START</code> 显式接管后，会清空空跑状态并退回 <code>IDLE</code>，需重新触发复位（<code>P</code> / 手柄 <code>X</code>）后方可进入 <code>STANDBY</code> / <code>RUNNING</code> 真实输出。
 </footer>
 
 <script>

@@ -31,26 +31,46 @@ struct MotorServoConfig
     bool tiltProtectEnable{true}, faultProtectEnable{false};
 };
 
-// Read all mapped motor states into robot-order vectors; returns false if any reading is invalid.
+struct PdTimingStats
+{
+    uint64_t ticks{0};
+    uint64_t overruns{0};
+    double sumPeriodMs{0.0};
+    double maxPeriodMs{0.0};
+};
+
+// Single-pass motor read: fills robot-order q/dq/tau and optional hardware-order online flags (halves lock traffic).
 inline bool readMappedMotorStates(hightorque_hw::MotorRobot& rb,
                                   const JointMapConfig& jm,
                                   std::vector<double>& q,
                                   std::vector<double>& dq,
                                   std::vector<double>& tau,
+                                  std::vector<uint8_t>* motorOnlineOut = nullptr,
                                   bool* anyFaultOut = nullptr)
 {
     const size_t n = static_cast<size_t>(jm.numJoints);
     if (q.size() != n) q.assign(n, 0.0);
     if (dq.size() != n) dq.assign(n, 0.0);
     if (tau.size() != n) tau.assign(n, 0.0);
+    if (motorOnlineOut)
+    {
+        const size_t total = rb.motorCount();
+        if (motorOnlineOut->size() != total) motorOnlineOut->assign(total, 0);
+        else std::fill(motorOnlineOut->begin(), motorOnlineOut->end(), 0);
+    }
+
     bool fault = false;
     bool valid = true;
     for (int i = 0; i < jm.numJoints; ++i)
     {
         const size_t idx = static_cast<size_t>(i);
-        const auto ms = rb.motor(static_cast<size_t>(jm.mapIndex[idx]))->getState();
+        const size_t mIdx = static_cast<size_t>(jm.mapIndex[idx]);
+        const auto ms = rb.motor(mIdx)->getState();
+        const bool posOk = std::isfinite(ms.position) && std::abs(ms.position) <= 900.0f;
         if (ms.fault != 0) fault = true;
-        if (!std::isfinite(ms.position) || std::abs(ms.position) > 900.0f) valid = false;
+        if (!posOk) valid = false;
+        if (motorOnlineOut && mIdx < motorOnlineOut->size())
+            (*motorOnlineOut)[mIdx] = (posOk && ms.fault == 0) ? 1 : 0;
         q[idx] = jm.motorToRobotPos(i, static_cast<double>(ms.position));
         dq[idx] = jm.motorToRobotVel(i, static_cast<double>(ms.velocity));
         tau[idx] = jm.motorToRobotTorque(i, static_cast<double>(ms.torque));
@@ -64,6 +84,7 @@ struct JointStateSnapshot
     bool received{false};
     double timestampSec{0.0};
     std::vector<double> q, dq, tau;
+    std::vector<uint8_t> motorOnline;
 };
 
 class MotorServo
@@ -82,6 +103,7 @@ public:
     void shutdownBus();
     void stop();
 
+    bool setTarget(const double* rbtTargets, int count);
     bool setTarget(const std::vector<double>& rbtTargets);
     void enterDamping(double durationSec = 0.3);
     void relax() { mode_.store(Mode::Relaxed); }
@@ -90,6 +112,7 @@ public:
     bool consumeSafetyTripped() { return safetyTripped_.exchange(false); }
     void clearSafetyTripped() { safetyTripped_.store(false); }
     bool getLatestJointState(JointStateSnapshot& out) const;
+    PdTimingStats consumeTimingStats();
     size_t motorCount() const { return rb_ ? rb_->motorCount() : 0; }
 
 private:
@@ -114,6 +137,8 @@ private:
     std::vector<double> targetRbtPos_;
     std::mutex dampingMutex_;
     double dampingUntilSec_{0.0};
+    std::mutex timingMutex_;
+    PdTimingStats timing_;
 };
 
 } // namespace pi_common

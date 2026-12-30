@@ -80,7 +80,7 @@ const char* policyStateToString(PolicyState s)
 {
     switch (s)
     {
-        case PolicyState::NOT_READY: return "NOT_READY";
+        case PolicyState::IDLE:      return "IDLE";
         case PolicyState::RESETTING: return "RESETTING";
         case PolicyState::STANDBY:   return "STANDBY";
         case PolicyState::RUNNING:   return "RUNNING";
@@ -191,6 +191,8 @@ void PolicyCore::allocateBuffers()
     command_.setZero();
     histObs_.assign(static_cast<size_t>(cfg_.frameStack), Eigen::VectorXd::Zero(cfg_.numSingleObs));
     obsInput_.assign(static_cast<size_t>(cfg_.totalObsDim()), 0.0f);
+    rawOut_.assign(static_cast<size_t>(n), 0.0f);
+    targetOut_.assign(static_cast<size_t>(n), 0.0);
     histInitialized_ = false;
     step_ = 0.0;
 }
@@ -273,30 +275,34 @@ void PolicyCore::updateObservation()
     pi_common::packObservationHistory(histObs_, cfg_.obsTermDims, cfg_.historyOrder == "term", obsInput_);
 }
 
-PolicyStepOutput PolicyCore::step(const InferCallback& inferFn)
+bool PolicyCore::stepInPlace(const InferCallback& inferFn)
 {
-    if (!inferFn) return {false, {}};
+    if (!inferFn) return false;
     updateObservation();
 
-    std::vector<float> rawOut(static_cast<size_t>(cfg_.numActions), 0.0f);
-    if (!inferFn(obsInput_.data(), static_cast<int>(obsInput_.size()), rawOut.data(), cfg_.numActions) ||
-        !std::all_of(rawOut.begin(), rawOut.end(), [](float v) { return std::isfinite(v); }))
+    if (!inferFn(obsInput_.data(), static_cast<int>(obsInput_.size()), rawOut_.data(), cfg_.numActions) ||
+        !std::all_of(rawOut_.begin(), rawOut_.end(), [](float v) { return std::isfinite(v); }))
     {
-        return {false, {}};
+        return false;
     }
 
-    PolicyStepOutput out{true, std::vector<double>(static_cast<size_t>(cfg_.numActions), 0.0)};
     for (int i = 0; i < cfg_.numActions; ++i)
     {
         const size_t idx = static_cast<size_t>(i);
         const size_t r = static_cast<size_t>(cfg_.policyToRbtMap[idx]);
-        rawAction_[i] = std::clamp(rawOut[idx], -cfg_.rawActionClip, cfg_.rawActionClip);
-        out.targetRbtPos[r] = std::clamp(
+        rawAction_[i] = std::clamp(rawOut_[idx], -cfg_.rawActionClip, cfg_.rawActionClip);
+        targetOut_[r] = std::clamp(
             (rawAction_[i] * cfg_.actionScale + cfg_.defaultDofPos[idx]) * cfg_.jointDirection[idx],
             static_cast<double>(cfg_.clipOutputLower[r]),
             static_cast<double>(cfg_.clipOutputUpper[r]));
     }
-    return out;
+    return true;
+}
+
+PolicyStepOutput PolicyCore::step(const InferCallback& inferFn)
+{
+    if (!stepInPlace(inferFn)) return {false, {}};
+    return {true, targetOut_};
 }
 
 } // namespace pi_locomotion

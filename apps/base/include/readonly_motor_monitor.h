@@ -7,9 +7,11 @@
 #include "pi_common/monitor_publisher.h"
 
 #include <atomic>
+#include <cstdint>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace pi_base
 {
@@ -27,6 +29,7 @@ public:
     ReadOnlyMotorMonitor& operator=(const ReadOnlyMotorMonitor&) = delete;
 
     bool isRunning() const;
+    bool getMotorOnline(std::vector<uint8_t>& out, double maxAgeSec = 1.0) const;
     void startIfNeeded();
     void stop();
 
@@ -43,6 +46,10 @@ private:
     std::atomic<bool> stopRequested_{false};
     std::atomic<bool> active_{false};
     double lastStartAttemptSec_{0.0};
+
+    mutable std::mutex statusMutex_;
+    std::vector<uint8_t> motorOnline_;
+    double motorOnlineSec_{0.0};
 };
 
 } // namespace pi_base

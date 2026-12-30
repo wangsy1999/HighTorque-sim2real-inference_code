@@ -14,7 +14,7 @@
 namespace pi_locomotion
 {
 
-enum class PolicyState : int { NOT_READY = 0, RESETTING = 1, STANDBY = 2, RUNNING = 3 };
+enum class PolicyState : int { IDLE = 0, RESETTING = 1, STANDBY = 2, RUNNING = 3 };
 
 const char* policyStateToString(PolicyState state);
 
@@ -81,6 +81,8 @@ public:
     double currentTiltRad() const;
     bool isTiltTripped(double* tiltRadOut = nullptr) const;
 
+    bool stepInPlace(const InferCallback& inferFn);
+    const std::vector<double>& lastTarget() const { return targetOut_; }
     PolicyStepOutput step(const InferCallback& inferFn);
 
     const Eigen::Vector3d& projectedGravity() const { return projectedGravity_; }
@@ -94,6 +96,8 @@ private:
     Eigen::Vector3d projectedGravity_{0.0, 0.0, -1.0}, baseAngVel_{Eigen::Vector3d::Zero()}, command_{Eigen::Vector3d::Zero()};
     std::deque<Eigen::VectorXd> histObs_;
     std::vector<float> obsInput_;
+    std::vector<float> rawOut_;
+    std::vector<double> targetOut_;
     bool histInitialized_{false};
     double step_{0.0};
 };

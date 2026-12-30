@@ -25,7 +25,7 @@ struct PolicyHandleImpl
 
     pi_locomotion::PolicyCore core;
     pi_common::JointResetTrajectory resetTraj;
-    pi_locomotion::PolicyState state{pi_locomotion::PolicyState::NOT_READY};
+    pi_locomotion::PolicyState state{pi_locomotion::PolicyState::IDLE};
     std::vector<double> standingPose;
     std::vector<double> lastQ;
 };
@@ -154,11 +154,11 @@ int ht_policy_toggle_running(ht_policy_handle_t h)
     return 0;
 }
 
-void ht_policy_reset_to_not_ready(ht_policy_handle_t h)
+void ht_policy_reset_to_idle(ht_policy_handle_t h)
 {
     if (auto* p = asImpl(h))
     {
-        p->state = pi_locomotion::PolicyState::NOT_READY;
+        p->state = pi_locomotion::PolicyState::IDLE;
         p->core.clearCommand();
         p->core.resetHistory();
     }

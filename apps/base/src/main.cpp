@@ -22,6 +22,7 @@
 #include <string>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 namespace
 {
@@ -222,6 +223,10 @@ int main(int argc, char** argv)
 
     pi_base::ReadOnlyMotorMonitor motorMonitor(opts.configFile, opts.robotParamFile, &monitorPub, opts.readerRateHz);
 
+    const size_t totalMotors = static_cast<size_t>(canCounts[0] + canCounts[1] + canCounts[2] + canCounts[3]);
+    std::vector<uint8_t> remoteMotorStatus(totalMotors, 0);
+    double lastRemoteStatusSec = 0.0;
+
     double pausedUntilSec = 0.0;
     double lastInferenceSeenSec = 0.0;
     double lastOledTickSec = 0.0;
@@ -235,7 +240,7 @@ int main(int argc, char** argv)
     {
         if (busCtrl.isOpen())
         {
-            char reqBuf[64];
+            char reqBuf[128];
             struct sockaddr_in peer{};
             const ssize_t n = busCtrl.recvFrom(reqBuf, sizeof(reqBuf) - 1, 50, &peer);
             if (n > 0)
@@ -255,7 +260,16 @@ int main(int argc, char** argv)
                 else if (req.find("release") == 0)
                 {
                     pausedUntilSec = 0.0;
+                    lastRemoteStatusSec = 0.0;
                     busCtrl.replyTo(peer, "ok:resuming");
+                }
+                else if (req.find("motors ") == 0)
+                {
+                    const std::string bits = req.substr(7);
+                    remoteMotorStatus.assign(totalMotors, 0);
+                    for (size_t i = 0; i < bits.size() && i < totalMotors; ++i)
+                        remoteMotorStatus[i] = (bits[i] == '1') ? 1 : 0;
+                    lastRemoteStatusSec = pi_common::monotonicNowSec();
                 }
             }
         }
@@ -301,6 +315,18 @@ int main(int argc, char** argv)
                 }
             }
             oled.sendImuStatus(imuOnline, rpy);
+
+            std::vector<uint8_t> motorsToShow(totalMotors, 0);
+            if (lastRemoteStatusSec > 0.0 && (now - lastRemoteStatusSec) < 1.0)
+            {
+                motorsToShow = remoteMotorStatus;
+            }
+            else
+            {
+                motorMonitor.getMotorOnline(motorsToShow, 1.0);
+                if (motorsToShow.size() != totalMotors) motorsToShow.resize(totalMotors, 0);
+            }
+            oled.sendMotorStatus(motorsToShow.data(), motorsToShow.size());
         }
     }
 

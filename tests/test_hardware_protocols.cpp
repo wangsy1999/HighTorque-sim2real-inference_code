@@ -150,6 +150,9 @@ void testPowerBmsAndOled()
     CHECK(oledPkt[0] == 0xA5 && oledPkt[1] == 0x5A && oledPkt[2] == 5 && oledPkt[3] == 0x13,
           "OLED battery header");
     CHECK(oledPkt[8] == 0x66 && oledPkt[9] == 0x47 && oledPkt[10] == 0x74, "OLED battery tail");
+
+    CHECK(std::string(pi_locomotion::policyStateToString(pi_locomotion::PolicyState::IDLE)) == "IDLE",
+          "PolicyState::IDLE string");
 }
 
 void testGroupedJsonPolicyConfig()

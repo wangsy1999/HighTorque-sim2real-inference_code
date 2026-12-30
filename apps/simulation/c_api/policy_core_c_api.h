@@ -41,7 +41,7 @@ void ht_policy_set_command(ht_policy_handle_t handle, double vx, double vy, doub
 
 double ht_policy_begin_reset(ht_policy_handle_t handle, double now_sec);
 int ht_policy_toggle_running(ht_policy_handle_t handle);
-void ht_policy_reset_to_not_ready(ht_policy_handle_t handle);
+void ht_policy_reset_to_idle(ht_policy_handle_t handle);
 
 int ht_policy_state(ht_policy_handle_t handle);
 const char* ht_policy_state_name(ht_policy_handle_t handle);

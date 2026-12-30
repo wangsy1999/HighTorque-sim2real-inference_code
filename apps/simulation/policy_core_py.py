@@ -40,7 +40,7 @@ def _load_library(lib_path=None):
 class PolicyCoreBinding:
     """Thin ctypes wrapper around the exact C++ PolicyCore used by the real robot."""
 
-    STATE_NOT_READY = 0
+    STATE_IDLE = 0
     STATE_RESETTING = 1
     STATE_STANDBY = 2
     STATE_RUNNING = 3
@@ -132,8 +132,8 @@ class PolicyCoreBinding:
         lib.ht_policy_begin_reset.restype = c_double
         lib.ht_policy_toggle_running.argtypes = [c_void_p]
         lib.ht_policy_toggle_running.restype = c_int
-        lib.ht_policy_reset_to_not_ready.argtypes = [c_void_p]
-        lib.ht_policy_reset_to_not_ready.restype = None
+        lib.ht_policy_reset_to_idle.argtypes = [c_void_p]
+        lib.ht_policy_reset_to_idle.restype = None
 
         lib.ht_policy_state.argtypes = [c_void_p]
         lib.ht_policy_state.restype = c_int
@@ -183,8 +183,8 @@ class PolicyCoreBinding:
     def toggle_running(self):
         return bool(self._lib.ht_policy_toggle_running(self._handle))
 
-    def reset_to_not_ready(self):
-        self._lib.ht_policy_reset_to_not_ready(self._handle)
+    def reset_to_idle(self):
+        self._lib.ht_policy_reset_to_idle(self._handle)
 
     @property
     def state(self):

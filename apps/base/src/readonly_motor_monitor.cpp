@@ -31,6 +31,14 @@ ReadOnlyMotorMonitor::~ReadOnlyMotorMonitor() { stop(); }
 
 bool ReadOnlyMotorMonitor::isRunning() const { return active_.load(); }
 
+bool ReadOnlyMotorMonitor::getMotorOnline(std::vector<uint8_t>& out, double maxAgeSec) const
+{
+    std::lock_guard<std::mutex> lk(statusMutex_);
+    if (motorOnline_.empty() || (pi_common::monotonicNowSec() - motorOnlineSec_) > maxAgeSec) return false;
+    out = motorOnline_;
+    return true;
+}
+
 void ReadOnlyMotorMonitor::startIfNeeded()
 {
     std::lock_guard<std::mutex> lk(mutex_);
@@ -92,15 +100,21 @@ void ReadOnlyMotorMonitor::runLoop()
     auto cycle = pi_common::LoopScheduler<>::fromHz(rateHz_);
     const size_t n = static_cast<size_t>(jointMap.numJoints);
     std::vector<double> q(n, 0.0), dq(n, 0.0), tau(n, 0.0);
+    std::vector<uint8_t> online;
 
     while (!stopRequested_.load())
     {
         rb.sendGetMotorStateCmd();
-        const bool allValid = pi_common::readMappedMotorStates(rb, jointMap, q, dq, tau);
+        const bool allValid = pi_common::readMappedMotorStates(rb, jointMap, q, dq, tau, &online);
+        {
+            std::lock_guard<std::mutex> lk(statusMutex_);
+            motorOnline_ = online;
+            motorOnlineSec_ = pi_common::monotonicNowSec();
+        }
         if (monitorPub_)
         {
             if (allValid) monitorPub_->publishState(q, dq, tau);
-            monitorPub_->publishEnable(false, "IDLE_MONITOR", 0.0, 0.0, 0.0);
+            monitorPub_->publishEnable(false, "IDLE", 0.0, 0.0, 0.0);
         }
         cycle.sleep();
     }

@@ -29,6 +29,7 @@ bool ImuFeed::ingestSample(const hightorque_hw::ImuSample& s)
 
 void ImuFeed::udpLoop()
 {
+    setCurrentThreadRealtime(70, "pi_imu_rx");
     ImuUdpPacket pkt{};
     while (udpRunning_.load() && !(externalQuit_ && externalQuit_->load()))
     {

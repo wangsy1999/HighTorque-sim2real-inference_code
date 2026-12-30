@@ -387,7 +387,7 @@ def build_arg_parser():
 
     parser.add_argument("--auto-run", action="store_true", help="Auto smoothstep reset -> RUNNING")
     parser.add_argument("--instant-stand", action="store_true", help="With --auto-run, jump directly into RUNNING")
-    parser.add_argument("--start-relaxed", action="store_true", help="Start in NOT_READY (motors relaxed)")
+    parser.add_argument("--start-relaxed", action="store_true", help="Start in IDLE (motors relaxed)")
     parser.add_argument("--vx", type=float, default=0.0, help="Initial forward velocity command [m/s]")
     parser.add_argument("--vy", type=float, default=0.0, help="Initial lateral velocity command [m/s]")
     parser.add_argument("--vyaw", type=float, default=0.0, help="Initial yaw rate command [rad/s]")
@@ -550,7 +550,7 @@ def main():
         enter_standing_standby(0.0)
         print("[manual] Robot standing in STANDBY. Press Enter (in 3D window) or R (in terminal) to start RUNNING.", flush=True)
     else:
-        print("[manual] Started relaxed in NOT_READY. Press M/P to reset.", flush=True)
+        print("[manual] Started relaxed in IDLE. Press M/P to reset.", flush=True)
 
     pending_actions = deque()
     action_lock = threading.Lock()
@@ -618,13 +618,13 @@ def main():
             print("[ctrl] Respawned upright in STANDBY.", flush=True)
             return
         if act == "RELAX":
-            core.reset_to_not_ready()
+            core.reset_to_idle()
             motor_active = False
             damping_only = True
-            print("[ctrl] Motors relaxed (damping only), state -> NOT_READY.", flush=True)
+            print("[ctrl] Motors relaxed (damping only), state -> IDLE.", flush=True)
             return
         if act == "TOGGLE_RUN":
-            if core.state == PolicyCoreBinding.STATE_NOT_READY:
+            if core.state == PolicyCoreBinding.STATE_IDLE:
                 enter_standing_standby(sim_t_now)
             if core.toggle_running():
                 clamp_and_apply_cmd()
@@ -739,7 +739,7 @@ def main():
                     "Switching to damping (press B to respawn upright).",
                     flush=True,
                 )
-                core.reset_to_not_ready()
+                core.reset_to_idle()
                 motor_active = False
                 damping_only = True
                 if args.headless:

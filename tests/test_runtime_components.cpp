@@ -215,6 +215,7 @@ void testPolicyWorkerMailboxAndWatchdog()
     std::atomic<int> stepDelayMs{0};
     std::atomic<bool> failStep{false};
 
+    std::atomic<int> directTarget{0};
     Worker worker(
         [&](const int& obs, const Worker::Velocity& vel) -> int {
             const int delay = stepDelayMs.load();
@@ -223,17 +224,25 @@ void testPolicyWorkerMailboxAndWatchdog()
             return obs * 10 + static_cast<int>(vel[0]);
         },
         [&]() { resetCalls.fetch_add(1); },
-        std::chrono::milliseconds(10));
+        std::chrono::milliseconds(10),
+        [&](const int& t) { directTarget.store(t); });
 
     worker.begin(false);
     worker.submit(7, {3.0, 0.0, 0.0});
     bool got73 = false;
+    double gotInferMs = -1.0;
     for (int i = 0; i < 40; ++i)
     {
-        if (auto res = worker.latest()) { if (res->target == 73) { got73 = true; break; } }
+        if (auto res = worker.latest()) { if (res->target == 73) { got73 = true; gotInferMs = res->inferMs; break; } }
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
-    CHECK(got73 && resetCalls.load() == 1, "PolicyWorker normal async target");
+    CHECK(got73 && directTarget.load() == 73 && gotInferMs >= 0.0 && resetCalls.load() == 1,
+          "PolicyWorker normal async target, direct onTarget callback, and inferMs");
+
+    // Verify RT helpers fail gracefully (never crash) with diagnostic message
+    std::string rtNote;
+    (void)pi_common::setCurrentThreadRealtime(50, "pi_test", &rtNote);
+    CHECK(!rtNote.empty(), "setCurrentThreadRealtime fills diagnostic note");
 
     worker.pause();
     CHECK(!worker.latest().has_value(), "PolicyWorker empty after pause");

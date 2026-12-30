@@ -13,6 +13,10 @@ namespace pi_common
 double monotonicNowSec();
 std::string findRepoRoot(const char* argv0);
 
+// Best-effort OS real-time helpers: return false with a diagnostic note when unprivileged (never crash).
+bool lockProcessMemory(std::string* noteOut = nullptr);
+bool setCurrentThreadRealtime(int priority, const char* threadName = nullptr, std::string* noteOut = nullptr);
+
 // Ensure resident pi_base daemon is running on busCtrlPort; auto-launch detached if absent.
 bool ensureBaseRunning(const std::string& configFile,
                        uint16_t busCtrlPort,

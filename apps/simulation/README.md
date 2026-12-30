@@ -46,7 +46,7 @@ uv sync --project apps/simulation
 | `X`（或小键盘 `5`） | 速度清零（原地踏步/停住） |
 | `B` | 将机器人重新摆正回初始站立姿态（`STANDBY`） |
 | `M` | 从当前姿态执行 `smoothstep` 平滑复位 -> `STANDBY` |
-| `N` | 阻尼卸力退回 `NOT_READY` |
+| `N` | 阻尼卸力退回 `IDLE` |
 | `Esc` | 退出 |
 
 ### 方式 B：聚焦在终端窗口按键

@@ -243,7 +243,7 @@ E RKNN: parseRKNN from buffer: Invalid RKNN format!
 **Solutions:**
 
 1. **Verify you're in RUNNING mode:**
-   - State machine must be: `NOT_READY → STANDBY → RUNNING`
+   - State machine must be: `IDLE → STANDBY → RUNNING`
    - Press `LT + RT + LB` to transition from STANDBY to RUNNING
 
 2. **Check topic connection:**
@@ -282,7 +282,7 @@ E RKNN: parseRKNN from buffer: Invalid RKNN format!
    Press buttons and check if values change
 
 2. **Check button mapping:**
-   - `LT + RT + START`: NOT_READY → STANDBY
+   - `LT + RT + START`: IDLE → STANDBY
    - `LT + RT + LB`: STANDBY ↔ RUNNING
    - Button indices depend on your joystick model
 
@@ -594,7 +594,7 @@ E RKNN: parseRKNN from buffer: Invalid RKNN format!
 **解决方案：**
 
 1. **验证处于 RUNNING 模式：**
-   - 状态机必须是：`NOT_READY → STANDBY → RUNNING`
+   - 状态机必须是：`IDLE → STANDBY → RUNNING`
    - 按 `LT + RT + LB` 从 STANDBY 转换到 RUNNING
 
 2. **检查话题连接：**
@@ -633,7 +633,7 @@ E RKNN: parseRKNN from buffer: Invalid RKNN format!
    按下按钮并检查值是否变化
 
 2. **检查按钮映射：**
-   - `LT + RT + START`：NOT_READY → STANDBY
+   - `LT + RT + START`：IDLE → STANDBY
    - `LT + RT + LB`：STANDBY ↔ RUNNING
    - 按钮索引取决于您的手柄型号
 
