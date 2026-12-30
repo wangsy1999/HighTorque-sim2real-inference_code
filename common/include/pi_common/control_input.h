@@ -27,7 +27,7 @@ struct ControlEvent
 
 struct VelocityLimits
 {
-    double xMin{-0.30}, xMax{0.60}, yMin{-0.30}, yMax{0.30}, yawMin{-0.50}, yawMax{0.50};
+    double xMin{0.0}, xMax{0.0}, yMin{0.0}, yMax{0.0}, yawMin{0.0}, yawMax{0.0};
 };
 
 struct ControlInputConfig
@@ -54,7 +54,6 @@ public:
 
     void start(const ControlInputConfig& cfg);
     void activateKeyboard();
-    void deactivateKeyboard();
     void stop();
 
     bool isKeyboardActive() const { return keyboard_ && keyboard_->isActive(); }

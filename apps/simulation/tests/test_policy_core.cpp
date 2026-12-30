@@ -42,11 +42,16 @@ int main(int argc, char** argv)
 
     PolicyCore core(cfg);
 
-    // 1. Motor <-> robot round-trip
-    for (int i = 0; i < cfg.numActions; ++i)
+    // 1. Fail-fast when inference callback fails or produces NaN
     {
-        const double qRbt = 0.123 * (i - 5);
-        CHECK_NEAR(core.motorToRobotPos(i, core.robotToMotorPos(i, qRbt)), qRbt, 1e-12, "motor<->robot roundtrip");
+        auto failInfer = [](const float*, int, float*, int) { return false; };
+        CHECK(!core.step(failInfer, false).ok, "step fails fast when inferFn returns false");
+        auto nanInfer = [](const float*, int, float* out, int n) {
+            for (int i = 0; i < n; ++i) out[i] = NAN;
+            return true;
+        };
+        CHECK(!core.step(nanInfer, false).ok, "step fails fast when inferFn outputs NaN");
+        core.resetHistory();
     }
 
     // 2. Projected gravity & tilt protection
@@ -102,6 +107,11 @@ int main(int argc, char** argv)
     CHECK(ht_policy_step(h, 10.0 + dur, nullptr, nullptr, tgtOut, 12, &hasTgt, &done, &st) == 0, "C ABI end reset");
     CHECK(done == 1 && st == 2, "end reset -> STANDBY");
     CHECK(ht_policy_toggle_running(h) == 1 && ht_policy_state(h) == 3, "C ABI toggle -> RUNNING");
+
+    double cmdLim[6] = {0};
+    CHECK(ht_policy_get_cmd_limits(h, cmdLim) == 6, "C ABI get_cmd_limits");
+    CHECK_NEAR(cmdLim[0], -0.30, 1e-6, "cmdLim vx_min");
+    CHECK_NEAR(cmdLim[1], 0.60, 1e-6, "cmdLim vx_max");
 
     double q0[12] = {0}, tgt[12] = {0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     ht_policy_compute_pd(h, q0, dqInit, tgt, 12, 1.0, 0, 21.0, tau);

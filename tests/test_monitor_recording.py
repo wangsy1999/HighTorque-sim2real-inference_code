@@ -14,7 +14,11 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from apps.monitor.csv_recorder import CsvRecorder
-from apps.monitor.joint_monitor import DEFAULT_JOINT_NAMES, JointMonitor, load_config_defaults, read_ros_imu
+from apps.monitor.joint_monitor import DEFAULT_CONFIG_PATH, JointMonitor, load_monitor_config, parse_imu
+
+
+TEST_CFG = load_monitor_config(DEFAULT_CONFIG_PATH)
+TEST_JOINT_NAMES = TEST_CFG["joint_names"]
 
 
 def make_sample(number=1):
@@ -26,7 +30,7 @@ def make_sample(number=1):
         dry_run=True,
         controller_state="RUNNING",
         cmd_vel=[0.2, 0.0, -0.1],
-        imu_meta=dict(topic="/imu/data", age_ms=5.0, fresh=True, valid=True, samples=number),
+        imu_meta=dict(topic="udp:imu", age_ms=5.0, fresh=True, valid=True, samples=number),
         imu=dict(
             rpy=[0.1, 0.2, 0.3],
             gyroscope=[0.01, 0.02, 0.03],
@@ -47,34 +51,25 @@ def make_sample(number=1):
                 q_target=0.25,
                 dq_target=0.0,
                 error=0.373456,
-                kp=[50, 40, 30, 50, 40, 20, 50, 40, 30, 50, 40, 20][i],
-                kd=1.0,
+                kp=TEST_CFG["stiffness"][i],
+                kd=TEST_CFG["damping"][i],
             )
-            for i, name in enumerate(DEFAULT_JOINT_NAMES)
+            for i, name in enumerate(TEST_JOINT_NAMES)
         ],
     )
 
 
-def make_ros_imu(w=1.0, x=0.0, y=0.0, z=0.0, gx=0.0, gy=0.0, gz=0.0, ax=0.0, ay=0.0, az=9.81):
-    return SimpleNamespace(
-        orientation=SimpleNamespace(x=x, y=y, z=z, w=w),
-        angular_velocity=SimpleNamespace(x=gx, y=gy, z=gz),
-        linear_acceleration=SimpleNamespace(x=ax, y=ay, z=az),
-    )
-
-
-def make_joint_state(positions, velocities=None, efforts=None, frame_id=""):
-    return SimpleNamespace(
-        header=SimpleNamespace(frame_id=frame_id),
-        position=list(positions),
-        velocity=list(velocities) if velocities is not None else [],
-        effort=list(efforts) if efforts is not None else [],
-    )
+class ConfigLoadingTests(unittest.TestCase):
+    def test_strict_config_loader_rejects_missing(self):
+        with self.assertRaises(FileNotFoundError):
+            load_monitor_config("/nonexistent/pi_locomotion.json")
+        self.assertEqual(len(TEST_CFG["joint_names"]), 12)
+        self.assertEqual(TEST_CFG["monitor_port"], 19870)
 
 
 class ImuParsingTests(unittest.TestCase):
     def test_identity_and_rotations(self):
-        imu = read_ros_imu(make_ros_imu())
+        imu = parse_imu(quat=[1.0, 0.0, 0.0, 0.0], gyro=[0.0, 0.0, 0.0], accel=[0.0, 0.0, 9.81])
         self.assertIsNotNone(imu)
         for got, exp in zip(imu["projected_gravity"], [0.0, 0.0, -1.0]):
             self.assertAlmostEqual(got, exp, places=6)
@@ -83,19 +78,19 @@ class ImuParsingTests(unittest.TestCase):
 
         # +90 deg pitch nose-down: body +X points down (world -Z) -> projected_gravity = [+1, 0, 0]
         s = math.sqrt(0.5)
-        pitched = read_ros_imu(make_ros_imu(w=s, x=0.0, y=s, z=0.0))
+        pitched = parse_imu(quat=[s, 0.0, s, 0.0], gyro=[0.0, 0.0, 0.0], accel=[0.0, 0.0, 9.81])
         for got, exp in zip(pitched["projected_gravity"], [1.0, 0.0, 0.0]):
             self.assertAlmostEqual(got, exp, places=6)
         self.assertAlmostEqual(pitched["rpy"][1], math.pi / 2.0, places=6)
 
         # +90 deg roll right-side-down: body +Y points up (world +Z) -> projected_gravity = [0, -1, 0]
-        rolled = read_ros_imu(make_ros_imu(w=s, x=s, y=0.0, z=0.0))
+        rolled = parse_imu(quat=[s, s, 0.0, 0.0], gyro=[0.0, 0.0, 0.0], accel=[0.0, 0.0, 9.81])
         for got, exp in zip(rolled["projected_gravity"], [0.0, -1.0, 0.0]):
             self.assertAlmostEqual(got, exp, places=6)
         self.assertAlmostEqual(rolled["rpy"][0], math.pi / 2.0, places=6)
 
     def test_invalid_quaternion_returns_none_orientation(self):
-        imu = read_ros_imu(make_ros_imu(w=0.0, x=0.0, y=0.0, z=0.0))
+        imu = parse_imu(quat=[0.0, 0.0, 0.0, 0.0], gyro=[0.0, 0.0, 0.0], accel=[0.0, 0.0, 9.81])
         self.assertIsNone(imu["quaternion"])
         self.assertIsNone(imu["rpy"])
         self.assertIsNone(imu["projected_gravity"])
@@ -106,19 +101,19 @@ class DryRunAndTargetPrecedenceTests(unittest.TestCase):
     def test_dry_run_vs_real_target_precedence(self):
         with tempfile.TemporaryDirectory() as directory:
             monitor = JointMonitor(
-                "127.0.0.1",
-                0,
+                joint_names=TEST_JOINT_NAMES,
+                host="127.0.0.1",
+                port=0,
                 rate_hz=1000.0,
                 record_dir=directory,
-                kp=[50, 40, 30, 50, 40, 20, 50, 40, 30, 50, 40, 20],
-                kd=[1.0] * 12,
+                kp=TEST_CFG["stiffness"],
+                kd=TEST_CFG["damping"],
             )
             try:
-                # Dry-run: enable=0, dry_run_target published, no real target
-                monitor.on_enable(make_joint_state([0.0] * 12, velocities=[0.3, 0.0, 0.1], frame_id="RUNNING"))
-                monitor.on_dry_target(make_joint_state([0.4] * 12, frame_id="RUNNING"))
-                monitor.on_imu(make_ros_imu())
-                monitor.on_state(make_joint_state([0.1] * 12, velocities=[0.2] * 12))
+                monitor.on_enable(enabled=False, state="RUNNING", cmd_vel=[0.3, 0.0, 0.1])
+                monitor.on_dry_target([0.4] * 12)
+                monitor.on_imu(quat=[1.0, 0.0, 0.0, 0.0], gyro=[0.0, 0.0, 0.0], accel=[0.0, 0.0, 9.81])
+                monitor.on_state([0.1] * 12, [0.2] * 12)
                 with monitor.lock:
                     snap = monitor.snapshot_locked()
                 self.assertTrue(snap["dry_run"])
@@ -134,11 +129,10 @@ class DryRunAndTargetPrecedenceTests(unittest.TestCase):
                 self.assertEqual(snap["joints"][5]["kp"], 20.0)
                 self.assertEqual(snap["joints"][5]["kd"], 1.0)
 
-                # Switch to real output: enable=1, real target published -> dry_run must be False, active True
                 monitor.next_capture = 0.0
-                monitor.on_enable(make_joint_state([1.0] * 12, velocities=[0.0, 0.0, 0.0], frame_id="STANDBY"))
-                monitor.on_target(make_joint_state([-0.2] * 12, frame_id="STANDBY"))
-                monitor.on_state(make_joint_state([0.0] * 12, velocities=[0.0] * 12, efforts=[1.25] * 12))
+                monitor.on_enable(enabled=True, state="STANDBY", cmd_vel=[0.0, 0.0, 0.0])
+                monitor.on_target([-0.2] * 12)
+                monitor.on_state([0.0] * 12, [0.0] * 12, [1.25] * 12)
                 with monitor.lock:
                     snap = monitor.snapshot_locked()
                 self.assertFalse(snap["dry_run"])
@@ -148,7 +142,6 @@ class DryRunAndTargetPrecedenceTests(unittest.TestCase):
                 self.assertTrue(snap["joints"][0]["active"])
                 self.assertAlmostEqual(snap["joints"][0]["tau"], 1.25)
 
-                # Verify zero-ROS UDP JSON packet ingestion
                 monitor.next_capture = 0.0
                 monitor.on_udp_packet({"type": "enable", "enabled": False, "state": "RUNNING", "cmd_vel": [0.2, -0.1, 0.05]})
                 monitor.on_udp_packet({"type": "dry_target", "state": "RUNNING", "q": [0.35] * 12})
@@ -170,7 +163,7 @@ class DryRunAndTargetPrecedenceTests(unittest.TestCase):
 class RecorderTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.recorder = CsvRecorder(self.temp.name, DEFAULT_JOINT_NAMES)
+        self.recorder = CsvRecorder(self.temp.name, TEST_JOINT_NAMES)
 
     def tearDown(self):
         self.recorder.stop()
@@ -198,16 +191,16 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(rows[0]["output_enabled"], "0")
         self.assertEqual(rows[0]["joint_0_l_hip_pitch_q_rad"], "-0.123456")
         self.assertEqual(rows[0]["joint_0_l_hip_pitch_q_target_rad"], "0.25")
-        self.assertEqual(rows[0]["joint_0_l_hip_pitch_kp"], "50")
+        self.assertEqual(rows[0]["joint_0_l_hip_pitch_kp"], "50.0")
         self.assertEqual(rows[0]["joint_0_l_hip_pitch_kd"], "1.0")
-        self.assertEqual(rows[0]["joint_5_l_ankle_roll_kp"], "20")
+        self.assertEqual(rows[0]["joint_5_l_ankle_roll_kp"], "20.0")
         self.assertEqual(rows[0]["joint_0_l_hip_pitch_tau_Nm"], "1.5")
         self.assertEqual(rows[0]["joint_1_l_hip_roll_q_target_rad"], "")
         self.assertEqual(rows[0]["joint_1_l_hip_roll_tau_Nm"], "")
         self.assertEqual(rows[0]["imu_projected_gravity_z"], "-1.0")
         self.assertIsNone(rows[0].get(None))
 
-        fresh = CsvRecorder(self.temp.name, DEFAULT_JOINT_NAMES)
+        fresh = CsvRecorder(self.temp.name, TEST_JOINT_NAMES)
         self.assertEqual(fresh.status()["files"][0]["name"], path.name)
         self.assertEqual(fresh.download_path(path.name), path)
 
@@ -258,7 +251,7 @@ class RecorderTests(unittest.TestCase):
 class HttpRecordingTests(unittest.TestCase):
     def test_http_endpoints_and_recording_without_browser(self):
         with tempfile.TemporaryDirectory() as directory:
-            monitor = JointMonitor("127.0.0.1", 0, record_dir=directory)
+            monitor = JointMonitor(TEST_JOINT_NAMES, "127.0.0.1", 0, record_dir=directory)
             monitor.start()
             base = "http://127.0.0.1:" + str(monitor.server.server_port)
 
@@ -289,10 +282,10 @@ class HttpRecordingTests(unittest.TestCase):
                 self.assertEqual(error.exception.code, 409)
                 error.exception.close()
 
-                monitor.on_enable(make_joint_state([0.0] * 12, velocities=[0.1, 0.0, 0.0], frame_id="RUNNING"))
-                monitor.on_dry_target(make_joint_state([0.25] * 12, frame_id="RUNNING"))
-                monitor.on_imu(make_ros_imu())
-                monitor.on_state(make_joint_state([0.1] * 12, velocities=[0.2] * 12, efforts=[0.5] * 12))
+                monitor.on_enable(enabled=False, state="RUNNING", cmd_vel=[0.1, 0.0, 0.0])
+                monitor.on_dry_target([0.25] * 12)
+                monitor.on_imu(quat=[1.0, 0.0, 0.0, 0.0], gyro=[0.0, 0.0, 0.0], accel=[0.0, 0.0, 9.81])
+                monitor.on_state([0.1] * 12, [0.2] * 12, [0.5] * 12)
 
                 with request("/api/joints") as response:
                     snap = json.load(response)

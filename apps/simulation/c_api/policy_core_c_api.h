@@ -26,6 +26,7 @@ const char* ht_policy_joint_name(ht_policy_handle_t handle, int idx);
 
 int ht_policy_get_pd_gains(ht_policy_handle_t handle, double* kp_out, double* kd_out, int max_count);
 int ht_policy_get_default_dof_pos(ht_policy_handle_t handle, double* default_pos_out, int max_count);
+int ht_policy_get_cmd_limits(ht_policy_handle_t handle, double* limits_out6);
 
 void ht_policy_set_sensor(ht_policy_handle_t handle,
                           const double* q_rbt,

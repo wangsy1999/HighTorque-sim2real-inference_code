@@ -2,7 +2,6 @@
   "reset_seconds": 3.0,
   "policy_path": "../models/mini_pi_locomotion_20261226_rk3588.rknn",
   "num_actions": 12,
-  "step_dt": 0.02,
   "sim_dt": 0.005,
   "decimation": 4,
   "pd_ctrl_freq": 500.0,
@@ -48,6 +47,12 @@
   },
   "hardware": {
     "robot_param_path": "../../../hardware/config/12dof_STM32H730_pi_lubancat_params.yaml",
+    "imu_source": "auto",
+    "imu_port": "/dev/ttyS7",
+    "imu_baud": 460800,
+    "joy_device": "/dev/input/js0",
+    "can_iface": "can0",
+    "oled_port": "/dev/ttyS4",
     "map_index": [5, 4, 3, 2, 1, 0, 11, 10, 9, 8, 7, 6],
     "motor_direction": [1, 1, -1, -1, 1, 1, -1, 1, -1, 1, -1, 1],
     "max_reset_speed": 0.50,
@@ -63,7 +68,13 @@
     "allow_real_output": true,
     "auto_dry_run": false,
     "enable_keyboard": true,
+    "enable_joystick": true,
     "joy_vel_enable": true,
-    "publish_rbt_state": true
+    "publish_rbt_state": true,
+    "monitor_host": "127.0.0.1",
+    "monitor_port": 19870,
+    "cmd_port": 19871,
+    "imu_udp_port": 19872,
+    "bus_ctrl_port": 19873
   }
 }

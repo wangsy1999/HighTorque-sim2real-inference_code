@@ -80,8 +80,6 @@ void ControlInputHub::activateKeyboard()
     if (cfg_.enableKeyboard && !keyboard_) keyboard_ = std::make_unique<KeyboardInput>();
 }
 
-void ControlInputHub::deactivateKeyboard() { keyboard_.reset(); }
-
 void ControlInputHub::stop()
 {
     keyboard_.reset();

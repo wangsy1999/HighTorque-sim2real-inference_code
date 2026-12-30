@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Eigen/Dense>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <string>
@@ -21,19 +22,27 @@ struct PolicyConfig
     std::vector<int> obsTermDims;
 
     double dt{0.0}, rlCtrlFreq{0.0}, pdCtrlFreq{0.0}, cycleTime{0.0};
-    double cmdLinVelScale{1.0}, cmdAngVelScale{1.0}, rbtLinPosScale{1.0}, rbtLinVelScale{1.0}, rbtAngVelScale{1.0};
+    double cmdLinVelScale{1.0}, cmdAngVelScale{1.0}, rbtLinPosScale{1.0}, rbtLinVelScale{1.0};
+    double rbtAngVelScale{1.0}, projGravScale{1.0}, lastActionScale{1.0};
     double cmdVelXMin{0.0}, cmdVelXMax{0.0}, cmdVelYMin{0.0}, cmdVelYMax{0.0}, cmdVelYawMin{0.0}, cmdVelYawMax{0.0};
     double clipObs{0.0}, actionScale{0.0}, standbyActionScale{0.0};
+    float rawActionClip{0.0f};
 
-    std::vector<float> clipActionsLower, clipActionsUpper, clipOutputLower, clipOutputUpper;
+    std::vector<float> clipOutputLower, clipOutputUpper;
     std::vector<double> defaultDofPos, kp, kd;
     std::vector<int> policyToRbtMap, jointDirection, motorDirection, mapIndex;
     std::vector<std::string> jointNames;
 
+    std::string imuSource, imuPort, joyDevice, canIface, oledPort;
+    uint32_t imuBaudrate{0};
     double maxResetSpeed{0.0}, protectKd{0.0}, maxTiltRad{0.0};
     double resetDuration{0.0}, startupTimeout{0.0}, stateTimeout{0.0};
-    bool tiltProtectEnable{true}, faultProtectEnable{false}, joyVelEnable{true}, publishRbtState{true};
-    bool dryRun{true}, allowRealOutput{true}, autoDryRun{false}, enableKeyboard{true};
+    bool tiltProtectEnable{true}, faultProtectEnable{false};
+
+    bool dryRun{true}, allowRealOutput{true}, autoDryRun{false};
+    bool enableKeyboard{true}, enableJoystick{true}, joyVelEnable{true}, publishRbtState{true};
+    std::string monitorHost;
+    uint16_t monitorPort{0}, cmdPort{0}, imuUdpPort{0}, busCtrlPort{0};
 
     // Strict fail-fast loader: throws std::runtime_error if file or any required field is missing/invalid.
     static PolicyConfig loadFromFile(const std::string& path);
@@ -74,10 +83,6 @@ public:
 
     void computePdTorques(const double* qRbt, const double* dqRbt, const double* targetRbt,
                           int count, double kpScale, bool dampingOnly, double effortLimit, double* outTau) const;
-
-    double motorToRobotPos(int rbtIdx, double qMtr) const;
-    double motorToRobotVel(int rbtIdx, double dqMtr) const;
-    double robotToMotorPos(int rbtIdx, double qRbt) const;
 
     const Eigen::Vector3d& projectedGravity() const { return projectedGravity_; }
     const std::vector<float>& lastObsInput() const { return obsInput_; }

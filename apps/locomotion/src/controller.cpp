@@ -44,11 +44,23 @@ pi_common::JointMapConfig toJointMap(const PolicyConfig& cfg)
 PolicyConfig loadAndApplyOverrides(const Options& opts)
 {
     PolicyConfig cfg = PolicyConfig::loadFromFile(opts.configFile);
+    if (!opts.policyPathOverride.empty())  cfg.policyPath = opts.policyPathOverride;
+    if (!opts.robotParamOverride.empty())  cfg.robotParamPath = opts.robotParamOverride;
+    if (!opts.imuSourceOverride.empty())   cfg.imuSource = opts.imuSourceOverride;
+    if (!opts.imuPortOverride.empty())     cfg.imuPort = opts.imuPortOverride;
+    if (opts.imuBaudrateOverride > 0)      cfg.imuBaudrate = opts.imuBaudrateOverride;
+    if (!opts.joyDeviceOverride.empty())   cfg.joyDevice = opts.joyDeviceOverride;
+    if (opts.hasJoystickOverride)          cfg.enableJoystick = opts.joystickOverride;
     if (opts.hasDryRunOverride)            cfg.dryRun = opts.dryRunOverride;
     if (opts.hasAllowRealOverride)         cfg.allowRealOutput = opts.allowRealOverride;
     if (opts.hasAutoDryRunOverride)        cfg.autoDryRun = opts.autoDryRunOverride;
     if (opts.hasKeyboardOverride)          cfg.enableKeyboard = opts.keyboardOverride;
     if (opts.resetDurationOverride > 1e-3) cfg.resetDuration = opts.resetDurationOverride;
+    if (!opts.monitorHostOverride.empty()) cfg.monitorHost = opts.monitorHostOverride;
+    if (opts.monitorPortOverride > 0)      cfg.monitorPort = opts.monitorPortOverride;
+    if (opts.cmdPortOverride > 0)          cfg.cmdPort = opts.cmdPortOverride;
+    if (opts.imuUdpPortOverride > 0)       cfg.imuUdpPort = opts.imuUdpPortOverride;
+    if (opts.busCtrlPortOverride > 0)      cfg.busCtrlPort = opts.busCtrlPortOverride;
     if (!cfg.allowRealOutput)              cfg.dryRun = true;
     cfg.validate();
     return cfg;
@@ -58,8 +70,7 @@ class LocomotionController
 {
 public:
     LocomotionController(const Options& opts, std::unique_ptr<pi_common::PolicyBackend> backend)
-        : opts_(opts),
-          cfg_(loadAndApplyOverrides(opts)),
+        : cfg_(loadAndApplyOverrides(opts)),
           policyCore_(cfg_),
           backend_(backend ? std::move(backend) : pi_common::createDefaultPolicyBackend())
     {
@@ -67,8 +78,6 @@ public:
         standingPose_ = policyCore_.standingPose();
         activeTarget_ = standingPose_;
         outputEnabled_ = !cfg_.dryRun && cfg_.allowRealOutput;
-        policyPath_ = opts_.policyPathOverride.empty() ? cfg_.policyPath : opts_.policyPathOverride;
-        robotParamPath_ = opts_.robotParamFile.empty() ? cfg_.robotParamPath : opts_.robotParamFile;
     }
 
     ~LocomotionController() { stop(); }
@@ -76,7 +85,7 @@ public:
     int checkPolicy()
     {
         std::string err;
-        if (!backend_->load(policyPath_, cfg_.totalObsDim(), cfg_.numActions, &err))
+        if (!backend_->load(cfg_.policyPath, cfg_.totalObsDim(), cfg_.numActions, &err))
         {
             std::fprintf(stderr, "CheckPolicy FAILED: %s\n", err.c_str());
             return 1;
@@ -112,17 +121,17 @@ public:
 
     int run()
     {
-        monitorPub_.init(opts_.monitorHost, opts_.monitorPort);
-        inputHub_.start({cfg_.enableKeyboard, opts_.enableJoystick, cfg_.joyVelEnable, opts_.joyDevice,
-                         opts_.cmdPort, {cfg_.cmdVelXMin, cfg_.cmdVelXMax, cfg_.cmdVelYMin, cfg_.cmdVelYMax,
-                                         cfg_.cmdVelYawMin, cfg_.cmdVelYawMax}});
+        monitorPub_.init(cfg_.monitorHost, cfg_.monitorPort);
+        inputHub_.start({cfg_.enableKeyboard, cfg_.enableJoystick, cfg_.joyVelEnable, cfg_.joyDevice,
+                         cfg_.cmdPort, {cfg_.cmdVelXMin, cfg_.cmdVelXMax, cfg_.cmdVelYMin, cfg_.cmdVelYMax,
+                                        cfg_.cmdVelYawMin, cfg_.cmdVelYawMax}});
 
         if (!startHardware(true)) { stop(); return 1; }
 
         std::string err;
-        if (!backend_->load(policyPath_, cfg_.totalObsDim(), cfg_.numActions, &err))
+        if (!backend_->load(cfg_.policyPath, cfg_.totalObsDim(), cfg_.numActions, &err))
         {
-            log_.line() << "[ERROR] Failed to load policy (" << policyPath_ << "): " << err << '\n';
+            log_.line() << "[ERROR] Failed to load policy (" << cfg_.policyPath << "): " << err << '\n';
             stop();
             return 1;
         }
@@ -181,7 +190,7 @@ private:
     bool startHardware(bool withProtection)
     {
         std::string err;
-        pi_common::ImuFeedConfig imuCfg{opts_.imuSource, opts_.imuPort, opts_.imuBaudrate, opts_.imuUdpPort};
+        pi_common::ImuFeedConfig imuCfg{cfg_.imuSource, cfg_.imuPort, cfg_.imuBaudrate, cfg_.imuUdpPort};
         auto relay = withProtection ? pi_common::ImuFeed::RelayCallback([this](const auto& s) { monitorPub_.publishImu(s); })
                                     : pi_common::ImuFeed::RelayCallback{};
         if (!imuFeed_.start(imuCfg, &pi_common::g_stopRequested, relay, &err))
@@ -191,7 +200,7 @@ private:
         }
 
         pi_common::MotorServoConfig scfg{
-            robotParamPath_, opts_.busCtrlPort, toJointMap(cfg_), cfg_.kp, cfg_.kd, standingPose_,
+            cfg_.robotParamPath, cfg_.busCtrlPort, toJointMap(cfg_), cfg_.kp, cfg_.kd, standingPose_,
             cfg_.pdCtrlFreq, cfg_.startupTimeout, cfg_.protectKd, cfg_.maxTiltRad,
             withProtection && cfg_.tiltProtectEnable, withProtection && cfg_.faultProtectEnable};
         auto tiltFn = withProtection ? pi_common::MotorServo::ProjectedGravityZProvider(
@@ -402,9 +411,7 @@ private:
         motorServo_.shutdownBus();
     }
 
-    Options opts_;
     PolicyConfig cfg_;
-    std::string policyPath_, robotParamPath_;
     PolicyCore policyCore_;
     std::unique_ptr<pi_common::PolicyBackend> backend_;
     pi_common::JointResetTrajectory resetTraj_;
@@ -429,7 +436,12 @@ int runController(const Options& options, std::unique_ptr<pi_common::PolicyBacke
 {
     pi_common::installSignalHandlers();
     if (options.mode == Mode::CheckJoystick)
-        return pi_common::runJoystickCheck(options.joyDevice, pi_common::g_stopRequested);
+    {
+        const std::string dev = options.joyDeviceOverride.empty()
+                                    ? PolicyConfig::loadFromFile(options.configFile).joyDevice
+                                    : options.joyDeviceOverride;
+        return pi_common::runJoystickCheck(dev, pi_common::g_stopRequested);
+    }
 
     LocomotionController ctrl(options, std::move(backend));
     if (options.mode == Mode::CheckPolicy) return ctrl.checkPolicy();

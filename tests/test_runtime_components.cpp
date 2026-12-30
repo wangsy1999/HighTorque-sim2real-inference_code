@@ -51,16 +51,13 @@ void testJointMapConfig()
     catch (const std::exception&) { threwOnMissing = true; }
     CHECK(threwOnMissing, "JointMapConfig throws on missing file");
 
-    auto pcfg = pi_locomotion::PolicyConfig::loadFromFile(cfgPath);
-    pi_locomotion::PolicyCore core(pcfg);
     for (int i = 0; i < jm.numJoints; ++i)
     {
         const double qRbt = -0.3 + 0.07 * i;
         const double qMtr = jm.robotToMotorPos(i, qRbt);
-        CHECK(std::abs(qMtr - core.robotToMotorPos(i, qRbt)) < 1e-12, "robotToMotorPos parity");
         CHECK(std::abs(jm.motorToRobotPos(i, qMtr) - qRbt) < 1e-12, "motorToRobotPos roundtrip");
-        CHECK(std::abs(jm.motorToRobotVel(i, 1.5) - core.motorToRobotVel(i, 1.5)) < 1e-12,
-              "motorToRobotVel parity");
+        CHECK(std::abs(jm.motorToRobotVel(i, 1.5) - 1.5 * jm.motorDirection[static_cast<size_t>(i)]) < 1e-12,
+              "motorToRobotVel direction");
     }
 }
 

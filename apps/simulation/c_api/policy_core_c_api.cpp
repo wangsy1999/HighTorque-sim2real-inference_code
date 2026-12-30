@@ -86,6 +86,17 @@ int ht_policy_get_default_dof_pos(ht_policy_handle_t h, double* out, int max_cou
     return n;
 }
 
+int ht_policy_get_cmd_limits(ht_policy_handle_t h, double* out6)
+{
+    auto* p = asImpl(h);
+    if (!p || !out6) return 0;
+    const auto& c = p->core.config();
+    out6[0] = c.cmdVelXMin; out6[1] = c.cmdVelXMax;
+    out6[2] = c.cmdVelYMin; out6[3] = c.cmdVelYMax;
+    out6[4] = c.cmdVelYawMin; out6[5] = c.cmdVelYawMax;
+    return 6;
+}
+
 void ht_policy_set_sensor(ht_policy_handle_t h, const double* q, const double* dq, int count,
                           double qw, double qx, double qy, double qz, double wx, double wy, double wz)
 {

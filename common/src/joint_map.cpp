@@ -53,9 +53,4 @@ bool JointMapConfig::validateMotorCount(size_t motorCount, std::string* errOut) 
     return validateUniqueIndices(mapIndex, motorCount, errOut);
 }
 
-double JointMapConfig::motorToRobotPos(int i, double q) const { return q * motorDirection[static_cast<size_t>(i)]; }
-double JointMapConfig::motorToRobotVel(int i, double dq) const { return dq * motorDirection[static_cast<size_t>(i)]; }
-double JointMapConfig::motorToRobotTorque(int i, double tau) const { return tau * motorDirection[static_cast<size_t>(i)]; }
-double JointMapConfig::robotToMotorPos(int i, double q) const { return q * motorDirection[static_cast<size_t>(i)]; }
-
 } // namespace pi_common

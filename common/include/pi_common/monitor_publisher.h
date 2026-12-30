@@ -1,6 +1,5 @@
 #pragma once
 
-#include "hightorque_hw/power_bms.h"
 #include "hightorque_hw/yesense_imu.h"
 #include "pi_common/udp_transport.h"
 
@@ -81,16 +80,6 @@ public:
             << safeNum(imu.gzRadS) << "],\"accel\":["
             << safeNum(imu.axMS2) << "," << safeNum(imu.ayMS2) << ","
             << safeNum(imu.azMS2) << "]}";
-        sender_.sendText(oss.str());
-    }
-
-    void publishBattery(const hightorque_hw::PowerBmsState& bms) const
-    {
-        std::ostringstream oss;
-        oss << "{\"type\":\"battery\",\"voltage\":" << safeNum(bms.voltageV)
-            << ",\"current\":" << safeNum(bms.currentA)
-            << ",\"temp\":" << safeNum(bms.temperatureC)
-            << ",\"error\":" << static_cast<int>(bms.bmsError) << "}";
         sender_.sendText(oss.str());
     }
 

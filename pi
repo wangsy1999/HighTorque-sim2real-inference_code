@@ -6,13 +6,12 @@ repo_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 locomotion_bin="$repo_dir/build/pi_locomotion"
 base_bin="$repo_dir/build/pi_base"
 default_config="$repo_dir/apps/locomotion/config/pi_locomotion.json"
-default_hw_yaml="$repo_dir/hardware/config/12dof_STM32H730_pi_lubancat_params.yaml"
 
 usage() {
     cat <<'HELP'
 Usage:
   ./pi check [options]            Offline policy verification (no hardware)
-  ./pi joystick [DEVICE]          Read-only joystick diagnostic (default: /dev/input/js0)
+  ./pi joystick [DEVICE]          Read-only joystick diagnostic (defaults to JSON hardware.joy_device)
   ./pi read-only [options]        Read-only hardware check (IMU + motors, zero torque)
   ./pi real [options]             Hardware locomotion control (starts in safe DRY-RUN)
   ./pi sim [options]              MuJoCo Sim2Sim verification (apps/simulation/run.sh)
@@ -55,7 +54,7 @@ case "$mode" in
         ;;
     base)
         [[ -x "$base_bin" ]] || { echo "Missing executable: $base_bin (run: ./pi build)" >&2; exit 1; }
-        exec "$base_bin" --config "$default_config" --robot-param "$default_hw_yaml" "$@"
+        exec "$base_bin" --config "$default_config" "$@"
         ;;
     check)
         [[ -x "$locomotion_bin" ]] || { echo "Missing executable: $locomotion_bin (run: ./pi build)" >&2; exit 1; }
@@ -63,15 +62,19 @@ case "$mode" in
         ;;
     joystick)
         [[ -x "$locomotion_bin" ]] || { echo "Missing executable: $locomotion_bin (run: ./pi build)" >&2; exit 1; }
-        exec "$locomotion_bin" --check-joystick --joystick "${1:-/dev/input/js0}"
+        if (($# > 0)); then
+            exec "$locomotion_bin" --check-joystick --config "$default_config" --joystick "$1"
+        else
+            exec "$locomotion_bin" --check-joystick --config "$default_config"
+        fi
         ;;
     read-only)
         [[ -x "$locomotion_bin" ]] || { echo "Missing executable: $locomotion_bin (run: ./pi build)" >&2; exit 1; }
-        exec "$locomotion_bin" --read-only --config "$default_config" --robot-param "$default_hw_yaml" "$@"
+        exec "$locomotion_bin" --read-only --config "$default_config" "$@"
         ;;
     real|run)
         [[ -x "$locomotion_bin" ]] || { echo "Missing executable: $locomotion_bin (run: ./pi build)" >&2; exit 1; }
-        exec "$locomotion_bin" --config "$default_config" --robot-param "$default_hw_yaml" "$@"
+        exec "$locomotion_bin" --config "$default_config" "$@"
         ;;
     *)
         usage >&2

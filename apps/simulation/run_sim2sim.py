@@ -6,20 +6,20 @@ smoothstep reset interpolation, action scaling/clipping, and PD torque logic
 used on the physical Mini Pi robot, paired with ONNXRuntime + MuJoCo.
 
 Default mode is interactive MANUAL control (robot spawns upright in STANDBY):
-    bash sim2sim/run.sh
+    ./pi sim
 
 Examples:
     # Interactive manual control (default: upright STANDBY, press Enter to toggle RUNNING)
-    bash sim2sim/run.sh
+    ./pi sim
 
     # Interactive manual control + ROS-free web joint/IMU monitor (http://127.0.0.1:8765/)
-    bash sim2sim/run.sh --monitor
+    ./pi sim --monitor
 
     # Auto-run at vx=0.3 m/s with 3D viewer
-    bash sim2sim/run.sh --auto-run --vx 0.3
+    ./pi sim --auto-run --vx 0.3
 
     # Headless 10s verification rollout (no GUI required)
-    bash sim2sim/run.sh --headless --auto-run --vx 0.3 --duration 10
+    ./pi sim --headless --auto-run --vx 0.3 --duration 10
 """
 
 import argparse
@@ -33,7 +33,6 @@ import sys
 import termios
 import threading
 import time
-from types import SimpleNamespace
 import tty
 
 # Prefer X11/XWayland before importing mujoco/glfw when $DISPLAY is available,
@@ -266,30 +265,14 @@ def reset_sim_pose(model, data, mj_joint_names, default_dof_pos):
 def push_to_web_monitor(monitor, q, dq, tau, quat_wxyz, ang_vel, lin_acc, target, state_name, enabled, cmd):
     if monitor is None:
         return
-    imu_msg = SimpleNamespace(
-        orientation=SimpleNamespace(
-            w=float(quat_wxyz[0]), x=float(quat_wxyz[1]), y=float(quat_wxyz[2]), z=float(quat_wxyz[3])
-        ),
-        angular_velocity=SimpleNamespace(x=float(ang_vel[0]), y=float(ang_vel[1]), z=float(ang_vel[2])),
-        linear_acceleration=SimpleNamespace(x=float(lin_acc[0]), y=float(lin_acc[1]), z=float(lin_acc[2])),
-    )
-    monitor.on_imu(imu_msg)
-    monitor.on_enable(
-        SimpleNamespace(
-            header=SimpleNamespace(frame_id=state_name),
-            position=[1.0 if enabled else 0.0] * len(q),
-            velocity=[float(cmd[0]), float(cmd[1]), float(cmd[2])],
-        )
-    )
+    monitor.on_imu(quat=quat_wxyz.tolist(), gyro=ang_vel.tolist(), accel=lin_acc.tolist())
+    monitor.on_enable(enabled=enabled, state=state_name, cmd_vel=[float(cmd[0]), float(cmd[1]), float(cmd[2])])
     if target is not None:
-        tgt_msg = SimpleNamespace(position=target.tolist(), velocity=[0.0] * len(q))
         if enabled:
-            monitor.on_target(tgt_msg)
+            monitor.on_target(target.tolist())
         else:
-            monitor.on_dry_target(tgt_msg)
-    monitor.on_state(
-        SimpleNamespace(position=q.tolist(), velocity=dq.tolist(), effort=tau.tolist())
-    )
+            monitor.on_dry_target(target.tolist())
+    monitor.on_state(q.tolist(), dq.tolist(), tau.tolist())
 
 
 def map_glfw_keycode_to_action(keycode: int):
@@ -389,7 +372,7 @@ def build_arg_parser():
     parser = argparse.ArgumentParser(
         description="ROS-independent Mini Pi MuJoCo Sim2Sim backed by compiled C++ PolicyCore."
     )
-    parser.add_argument("--config", type=Path, default=default_cfg, help="Path to YAML config file")
+    parser.add_argument("--config", type=Path, default=default_cfg, help="Path to JSON config file")
     parser.add_argument("--xml", type=Path, default=default_xml, help="Path to Mini Pi MJCF XML")
     parser.add_argument("--onnx", type=Path, default=None, help="Override ONNX policy file path")
     parser.add_argument("--lib", type=Path, default=None, help="Override libhightorque_policy_core.so path")
@@ -492,7 +475,7 @@ def main():
 
     print("=== HighTorque Mini Pi ROS-Free Sim2Sim (Shared C++ PolicyCore) ===", flush=True)
     print(f"  PolicyCore lib : {core.lib_path}", flush=True)
-    print(f"  Config YAML    : {args.config.resolve()}", flush=True)
+    print(f"  Config JSON    : {args.config.resolve()}", flush=True)
     print(f"  ONNX Policy    : {onnx_path} (obs={core.obs_dim}, actions={core.num_actions})", flush=True)
     print(f"  MJCF Model     : {xml_path}", flush=True)
     print(
@@ -650,20 +633,21 @@ def main():
             return
 
         # Velocity commands: auto-enter RUNNING from STANDBY for seamless driving
+        vx_min, vx_max, vy_min, vy_max, vyaw_min, vyaw_max = core.cmd_limits
         step = float(args.vel_step)
         changed = True
         if act == "VX_UP":
-            cmd[0] = min(0.60, cmd[0] + step)
+            cmd[0] = min(vx_max, cmd[0] + step)
         elif act == "VX_DOWN":
-            cmd[0] = max(-0.30, cmd[0] - step)
+            cmd[0] = max(vx_min, cmd[0] - step)
         elif act == "VY_LEFT":
-            cmd[1] = min(0.30, cmd[1] + step)
+            cmd[1] = min(vy_max, cmd[1] + step)
         elif act == "VY_RIGHT":
-            cmd[1] = max(-0.30, cmd[1] - step)
+            cmd[1] = max(vy_min, cmd[1] - step)
         elif act == "YAW_LEFT":
-            cmd[2] = min(0.50, cmd[2] + step)
+            cmd[2] = min(vyaw_max, cmd[2] + step)
         elif act == "YAW_RIGHT":
-            cmd[2] = max(-0.50, cmd[2] - step)
+            cmd[2] = max(vyaw_min, cmd[2] - step)
         elif act == "CMD_ZERO":
             cmd[:] = 0.0
         else:
@@ -712,7 +696,7 @@ def main():
                     with action_lock:
                         pending_actions.append("TOGGLE_RUN")
                 if core.state == PolicyCoreBinding.STATE_RUNNING:
-                    moving, gvx, gvy, gvyaw = gamepad.stick_velocity(-0.30, 0.60, -0.30, 0.30, -0.50, 0.50)
+                    moving, gvx, gvy, gvyaw = gamepad.stick_velocity(*core.cmd_limits)
                     if moving:
                         cmd[:] = [gvx, gvy, gvyaw]
                         clamp_and_apply_cmd()

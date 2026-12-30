@@ -21,10 +21,11 @@ struct JointMapConfig
     void validate() const;
     bool validateMotorCount(size_t motorCount, std::string* errOut = nullptr) const;
 
-    double motorToRobotPos(int rbtIdx, double qMtr) const;
-    double motorToRobotVel(int rbtIdx, double dqMtr) const;
-    double motorToRobotTorque(int rbtIdx, double tauMtr) const;
-    double robotToMotorPos(int rbtIdx, double qRbt) const;
+    double applyDirection(int rbtIdx, double val) const { return val * motorDirection[static_cast<size_t>(rbtIdx)]; }
+    double motorToRobotPos(int rbtIdx, double qMtr) const { return applyDirection(rbtIdx, qMtr); }
+    double motorToRobotVel(int rbtIdx, double dqMtr) const { return applyDirection(rbtIdx, dqMtr); }
+    double motorToRobotTorque(int rbtIdx, double tauMtr) const { return applyDirection(rbtIdx, tauMtr); }
+    double robotToMotorPos(int rbtIdx, double qRbt) const { return applyDirection(rbtIdx, qRbt); }
 };
 
 } // namespace pi_common

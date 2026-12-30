@@ -72,6 +72,10 @@ class PolicyCoreBinding:
         self._lib.ht_policy_get_default_dof_pos(self._handle, default_pos, self.num_actions)
         self.default_dof_pos = np.array(default_pos[:], dtype=np.float64)
 
+        cmd_lim = (ctypes.c_double * 6)()
+        self._lib.ht_policy_get_cmd_limits(self._handle, cmd_lim)
+        self.cmd_limits = tuple(float(v) for v in cmd_lim[:])
+
         self._q_buf = (ctypes.c_double * self.num_actions)()
         self._dq_buf = (ctypes.c_double * self.num_actions)()
         self._tgt_buf = (ctypes.c_double * self.num_actions)()
@@ -114,6 +118,8 @@ class PolicyCoreBinding:
         lib.ht_policy_get_pd_gains.restype = c_int
         lib.ht_policy_get_default_dof_pos.argtypes = [c_void_p, p_double, c_int]
         lib.ht_policy_get_default_dof_pos.restype = c_int
+        lib.ht_policy_get_cmd_limits.argtypes = [c_void_p, p_double]
+        lib.ht_policy_get_cmd_limits.restype = c_int
 
         lib.ht_policy_set_sensor.argtypes = [
             c_void_p, p_double, p_double, c_int,

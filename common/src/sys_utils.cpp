@@ -30,7 +30,7 @@ std::string findRepoRoot(const char* argv0)
         }
     }
     if (::access("apps/locomotion/config/pi_locomotion.json", R_OK) == 0) return ".";
-    return ".";
+    return "";
 }
 
 } // namespace pi_common

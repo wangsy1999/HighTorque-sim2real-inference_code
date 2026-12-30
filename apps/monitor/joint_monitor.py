@@ -2,8 +2,7 @@
 """Standalone read-only UDP telemetry subscriber and local web joint monitor for HighTorque robots.
 
 Inspired by wangsy1999/g1_deploy/apps/monitor/joint_monitor.py.
-Zero ROS dependencies: listens for JSON datagrams over loopback UDP (default 127.0.0.1:19870)
-and never sends any motion control command.
+Zero ROS dependencies: listens for JSON datagrams over loopback UDP and never sends motion commands.
 """
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -14,7 +13,6 @@ import shutil
 import socket
 import threading
 import time
-from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 if __package__:
@@ -22,47 +20,27 @@ if __package__:
 else:
     from csv_recorder import CsvRecorder
 
-
-DEFAULT_JOINT_NAMES = (
-    "l_hip_pitch",
-    "l_hip_roll",
-    "l_thigh",
-    "l_calf",
-    "l_ankle_pitch",
-    "l_ankle_roll",
-    "r_hip_pitch",
-    "r_hip_roll",
-    "r_thigh",
-    "r_calf",
-    "r_ankle_pitch",
-    "r_ankle_roll",
-)
+DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent.parent / "locomotion" / "config" / "pi_locomotion.json"
 
 
-def default_joint_names(count):
-    names = []
-    for index in range(count):
-        if index < len(DEFAULT_JOINT_NAMES):
-            names.append(DEFAULT_JOINT_NAMES[index])
-        else:
-            names.append(f"joint_{index}")
-    return tuple(names)
-
-
-def read_ros_imu(msg):
-    """Convert ROS sensor_msgs/Imu (x,y,z,w) into [w,x,y,z], RPY, gyro, accel, gravity."""
-    if msg is None:
+def _parse_vec3(values):
+    if not isinstance(values, (list, tuple)) or len(values) < 3:
         return None
-    ori = getattr(msg, "orientation", None)
-    ang = getattr(msg, "angular_velocity", None)
-    acc = getattr(msg, "linear_acceleration", None)
+    try:
+        out = [float(values[0]), float(values[1]), float(values[2])]
+        return out if all(math.isfinite(v) for v in out) else None
+    except (TypeError, ValueError):
+        return None
 
+
+def parse_imu(quat=None, gyro=None, accel=None):
+    """Convert raw [w,x,y,z] quaternion, gyro, accel into normalized IMU snapshot dict."""
     quaternion = None
     rpy = None
     projected_gravity = None
-    if ori is not None:
+    if isinstance(quat, (list, tuple)) and len(quat) >= 4:
         try:
-            q_vals = [float(ori.w), float(ori.x), float(ori.y), float(ori.z)]
+            q_vals = [float(quat[0]), float(quat[1]), float(quat[2]), float(quat[3])]
             if all(math.isfinite(v) for v in q_vals):
                 norm_sq = sum(v * v for v in q_vals)
                 if norm_sq > 1e-12:
@@ -79,20 +57,11 @@ def read_ros_imu(msg):
                         -2.0 * (w * x + y * z),
                         2.0 * (x * x + y * y) - 1.0,
                     ]
-        except (AttributeError, TypeError, ValueError):
+        except (TypeError, ValueError):
             pass
 
-    def vec3(obj):
-        if obj is None:
-            return None
-        try:
-            vals = [float(obj.x), float(obj.y), float(obj.z)]
-            return vals if all(math.isfinite(v) for v in vals) else None
-        except (AttributeError, TypeError, ValueError):
-            return None
-
-    gyroscope = vec3(ang)
-    accelerometer = vec3(acc)
+    gyroscope = _parse_vec3(gyro)
+    accelerometer = _parse_vec3(accel)
     if quaternion is None and gyroscope is None and accelerometer is None:
         return None
     return {
@@ -104,36 +73,71 @@ def read_ros_imu(msg):
     }
 
 
-def _extract_joint_targets(msg, count):
-    positions = getattr(msg, "position", None)
-    if positions is None or len(positions) < count:
+def _extract_targets(positions, velocities, count):
+    if not isinstance(positions, (list, tuple)) or len(positions) < count:
         return None
-    velocities = getattr(msg, "velocity", None) or ()
+    velocities = velocities or ()
     targets = []
-    for index in range(count):
-        q = float(positions[index])
-        dq = float(velocities[index]) if index < len(velocities) else 0.0
+    for i in range(count):
+        q = float(positions[i])
+        dq = float(velocities[i]) if i < len(velocities) else 0.0
         if not (math.isfinite(q) and math.isfinite(dq)):
             return None
         targets.append((q, dq))
     return targets
 
 
+def load_monitor_config(config_path):
+    """Strict fail-fast loader for pi_locomotion.json (no silent defaults or YAML fallback)."""
+    path = Path(config_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"Monitor config file not found: {path}")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"Monitor config must be a JSON object: {path}")
+
+    num_actions = data.get("num_actions")
+    joint_names = data.get("joint_names")
+    stiffness = data.get("stiffness")
+    damping = data.get("damping")
+    runtime = data.get("runtime")
+    if not isinstance(num_actions, int) or num_actions <= 0:
+        raise ValueError(f"Missing or invalid 'num_actions' in {path}")
+    if not isinstance(joint_names, list) or len(joint_names) != num_actions:
+        raise ValueError(f"'joint_names' must have length {num_actions} in {path}")
+    if not isinstance(stiffness, list) or len(stiffness) != num_actions:
+        raise ValueError(f"'stiffness' must have length {num_actions} in {path}")
+    if not isinstance(damping, list) or len(damping) != num_actions:
+        raise ValueError(f"'damping' must have length {num_actions} in {path}")
+    if not isinstance(runtime, dict) or not isinstance(runtime.get("monitor_port"), int):
+        raise ValueError(f"Missing 'runtime.monitor_port' in {path}")
+
+    return {
+        "joint_names": tuple(str(name) for name in joint_names),
+        "stiffness": [float(v) for v in stiffness],
+        "damping": [float(v) for v in damping],
+        "monitor_host": str(runtime.get("monitor_host", "127.0.0.1")),
+        "monitor_port": int(runtime["monitor_port"]),
+    }
+
+
 class JointMonitor:
     def __init__(
         self,
+        joint_names,
         host="127.0.0.1",
         port=8765,
         rate_hz=50.0,
         record_dir=None,
-        joint_names=None,
         kp=None,
         kd=None,
     ):
+        if not joint_names:
+            raise ValueError("joint_names must be non-empty")
         if not math.isfinite(rate_hz) or rate_hz <= 0:
             raise ValueError("Joint monitor rate must be positive")
         self.period = 1.0 / rate_hz
-        self.names = tuple(joint_names) if joint_names else DEFAULT_JOINT_NAMES
+        self.names = tuple(str(n) for n in joint_names)
         self.kp = self._normalize_gains(kp, len(self.names))
         self.kd = self._normalize_gains(kd, len(self.names))
         self.lock = threading.Lock()
@@ -319,7 +323,6 @@ class JointMonitor:
         print(f"HighTorque joint monitor: http://{host}:{port}", flush=True)
 
     def snapshot_locked(self):
-        # Called with self.lock held. Recompute data/IMU freshness even if callbacks pause.
         now = time.monotonic()
         state = dict(self.snapshot)
         state["age_ms"] = None if self.last_capture is None else round((now - self.last_capture) * 1000.0, 1)
@@ -336,138 +339,72 @@ class JointMonitor:
         return state
 
     def on_udp_packet(self, payload):
-        """Ingest one JSON telemetry packet emitted by MonitorTelemetryUdp."""
+        """Ingest one JSON telemetry packet emitted by MonitorPublisher."""
         if not isinstance(payload, dict):
             return
         msg_type = payload.get("type")
         if msg_type == "state":
-            q = payload.get("q")
-            dq = payload.get("dq") or []
-            tau = payload.get("tau") or []
-            if isinstance(q, list):
-                self.on_state(SimpleNamespace(position=q, velocity=dq, effort=tau))
+            self.on_state(payload.get("q"), payload.get("dq") or (), payload.get("tau") or ())
         elif msg_type == "target":
-            q = payload.get("q")
-            if isinstance(q, list):
-                self.on_target(SimpleNamespace(position=q, velocity=[]))
+            self.on_target(payload.get("q"))
         elif msg_type == "dry_target":
-            q = payload.get("q")
-            if isinstance(q, list):
-                self.on_dry_target(SimpleNamespace(position=q, velocity=[]))
+            self.on_dry_target(payload.get("q"))
         elif msg_type == "enable":
-            enabled = bool(payload.get("enabled", False))
-            state_name = str(payload.get("state") or "")
-            cmd_vel = payload.get("cmd_vel") or [0.0, 0.0, 0.0]
             self.on_enable(
-                SimpleNamespace(
-                    header=SimpleNamespace(frame_id=state_name),
-                    position=[1.0 if enabled else 0.0] * len(self.names),
-                    velocity=cmd_vel,
-                )
+                enabled=bool(payload.get("enabled", False)),
+                state=str(payload.get("state") or ""),
+                cmd_vel=payload.get("cmd_vel"),
             )
         elif msg_type == "imu":
-            quat = payload.get("quat")
-            gyro = payload.get("gyro")
-            accel = payload.get("accel")
-            ori = (
-                SimpleNamespace(w=quat[0], x=quat[1], y=quat[2], z=quat[3])
-                if isinstance(quat, list) and len(quat) >= 4
-                else None
-            )
-            ang = (
-                SimpleNamespace(x=gyro[0], y=gyro[1], z=gyro[2])
-                if isinstance(gyro, list) and len(gyro) >= 3
-                else None
-            )
-            acc = (
-                SimpleNamespace(x=accel[0], y=accel[1], z=accel[2])
-                if isinstance(accel, list) and len(accel) >= 3
-                else None
-            )
-            self.on_imu(SimpleNamespace(orientation=ori, angular_velocity=ang, linear_acceleration=acc))
+            self.on_imu(quat=payload.get("quat"), gyro=payload.get("gyro"), accel=payload.get("accel"))
         elif msg_type == "cmd_vel":
-            vel = payload.get("vel")
-            if isinstance(vel, list) and len(vel) >= 3:
-                self.on_cmd_vel(
-                    SimpleNamespace(
-                        linear=SimpleNamespace(x=vel[0], y=vel[1]),
-                        angular=SimpleNamespace(z=vel[2]),
-                    )
-                )
+            vel = _parse_vec3(payload.get("vel"))
+            if vel is not None:
+                with self.lock:
+                    self.cmd_vel = vel
+                    self.cmd_vel_at = time.monotonic()
 
-    def on_imu(self, msg):
-        data = read_ros_imu(msg)
+    def on_imu(self, quat=None, gyro=None, accel=None):
+        data = parse_imu(quat, gyro, accel)
         with self.changed:
             self.imu = data
             self.imu_at = time.monotonic()
             self.imu_count += 1
             self.changed.notify_all()
 
-    def on_cmd_vel(self, msg):
-        try:
-            vals = [float(msg.linear.x), float(msg.linear.y), float(msg.angular.z)]
-        except (AttributeError, TypeError, ValueError):
-            return
-        if not all(math.isfinite(v) for v in vals):
-            return
-        with self.lock:
-            self.cmd_vel = vals
-            self.cmd_vel_at = time.monotonic()
-
-    def on_target(self, msg):
-        target = _extract_joint_targets(msg, len(self.names))
+    def on_target(self, positions, velocities=()):
+        target = _extract_targets(positions, velocities, len(self.names))
         if target is None:
             return
         with self.lock:
             self.target = target
             self.target_at = time.monotonic()
 
-    def on_dry_target(self, msg):
-        target = _extract_joint_targets(msg, len(self.names))
+    def on_dry_target(self, positions, velocities=()):
+        target = _extract_targets(positions, velocities, len(self.names))
         if target is None:
             return
         with self.lock:
             self.dry_target = target
             self.dry_target_at = time.monotonic()
 
-    def on_enable(self, msg):
-        positions = getattr(msg, "position", None)
-        if positions is None or len(positions) < len(self.names):
-            return
-        try:
-            modes = [int(round(float(positions[i]))) for i in range(len(self.names))]
-        except (TypeError, ValueError):
-            return
-        if any(mode not in (0, 1) for mode in modes):
-            return
-
-        frame_id = getattr(getattr(msg, "header", None), "frame_id", None) or None
-        vel = getattr(msg, "velocity", None)
-        cmd_vel = None
-        if vel is not None and len(vel) >= 3:
-            try:
-                vals = [float(vel[0]), float(vel[1]), float(vel[2])]
-                if all(math.isfinite(v) for v in vals):
-                    cmd_vel = vals
-            except (TypeError, ValueError):
-                pass
-
+    def on_enable(self, enabled, state="", cmd_vel=None):
+        vel = _parse_vec3(cmd_vel)
         now = time.monotonic()
         with self.lock:
-            self.enable = [mode == 1 for mode in modes]
+            self.enable = [bool(enabled)] * len(self.names)
             self.enable_at = now
-            self.controller_state = frame_id
-            if cmd_vel is not None:
-                self.cmd_vel = cmd_vel
+            self.controller_state = state or None
+            if vel is not None:
+                self.cmd_vel = vel
                 self.cmd_vel_at = now
 
-    def on_state(self, msg):
+    def on_state(self, positions, velocities=(), efforts=()):
         now = time.monotonic()
-        positions = getattr(msg, "position", None)
-        if positions is None or len(positions) < len(self.names):
+        if not isinstance(positions, (list, tuple)) or len(positions) < len(self.names):
             return
-        velocities = getattr(msg, "velocity", None) or ()
-        efforts = getattr(msg, "effort", None) or ()
+        velocities = velocities or ()
+        efforts = efforts or ()
 
         with self.lock:
             if now < self.next_capture:
@@ -553,66 +490,43 @@ class JointMonitor:
         self.recorder.stop()
 
 
-def load_config_defaults(config_path):
-    """Read num_actions, joint_names, kp/stiffness, kd/damping from JSON (or optional YAML)."""
-    if not config_path:
-        return {}
-    path = Path(config_path)
-    if not path.is_file():
-        return {}
-    raw_text = path.read_text(encoding="utf-8")
-    try:
-        data = json.loads(raw_text)
-    except json.JSONDecodeError:
-        try:
-            import yaml
-            data = yaml.safe_load(raw_text) or {}
-        except ImportError:
-            return {}
-    return data if isinstance(data, dict) else {}
-
-
 def main():
     parser = argparse.ArgumentParser(description="HighTorque zero-ROS read-only web joint monitor")
-    parser.add_argument("--config", type=Path, help="Optional YAML config (e.g. config_example.yaml)")
-    parser.add_argument("--udp-host", default="127.0.0.1", help="UDP bind host for telemetry (default: 127.0.0.1)")
-    parser.add_argument("--udp-port", type=int, default=19870, help="UDP bind port for telemetry (default: 19870)")
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH, help="Path to pi_locomotion.json")
+    parser.add_argument("--udp-host", default=None, help="Override runtime.monitor_host from JSON")
+    parser.add_argument("--udp-port", type=int, default=None, help="Override runtime.monitor_port from JSON")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--rate", type=float, default=50.0, help="Sampling limit in Hz (default: 50)")
     parser.add_argument("--record-dir", type=Path, help="CSV directory (default: ~/logs)")
-    args, _ = parser.parse_known_args()
+    args = parser.parse_args()
 
-    if not 1 <= args.port <= 65535 or not 1 <= args.udp_port <= 65535 or not math.isfinite(args.rate) or args.rate <= 0:
+    cfg = load_monitor_config(args.config)
+    udp_host = args.udp_host or cfg["monitor_host"]
+    udp_port = args.udp_port if args.udp_port is not None else cfg["monitor_port"]
+
+    if not 1 <= args.port <= 65535 or not 1 <= udp_port <= 65535 or not math.isfinite(args.rate) or args.rate <= 0:
         parser.error("rate must be positive; ports must be 1..65535")
 
-    cfg = load_config_defaults(args.config)
-    num_actions = int(cfg.get("num_actions", len(DEFAULT_JOINT_NAMES)))
-    cfg_names = cfg.get("joint_names")
-    if isinstance(cfg_names, list) and len(cfg_names) == num_actions:
-        joint_names = tuple(str(name) for name in cfg_names)
-    else:
-        joint_names = default_joint_names(num_actions)
-
     monitor = JointMonitor(
+        joint_names=cfg["joint_names"],
         host=args.host,
         port=args.port,
         rate_hz=args.rate,
         record_dir=args.record_dir,
-        joint_names=joint_names,
-        kp=cfg.get("stiffness", cfg.get("kp")),
-        kd=cfg.get("damping", cfg.get("kd")),
+        kp=cfg["stiffness"],
+        kd=cfg["damping"],
     )
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind((args.udp_host, args.udp_port))
+    sock.bind((udp_host, udp_port))
     sock.settimeout(0.2)
 
     try:
         monitor.start()
         print(
-            f"Listening (read-only, 0-ROS) on udp://{args.udp_host}:{args.udp_port}. Ctrl+C to exit.",
+            f"Listening (read-only, 0-ROS) on udp://{udp_host}:{udp_port}. Ctrl+C to exit.",
             flush=True,
         )
         while True:

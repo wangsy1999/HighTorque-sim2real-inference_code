@@ -24,7 +24,12 @@ bool MotorServo::start(const MotorServoConfig& cfg, std::atomic<bool>* externalQ
     mode_.store(Mode::Relaxed);
 
     const size_t n = static_cast<size_t>(cfg_.jointMap.numJoints);
-    targetRbtPos_ = (cfg_.initialTargetRbtPos.size() == n) ? cfg_.initialTargetRbtPos : std::vector<double>(n, 0.0);
+    if (cfg_.initialTargetRbtPos.size() != n)
+    {
+        if (errOut) *errOut = "MotorServo: initialTargetRbtPos size mismatch";
+        return false;
+    }
+    targetRbtPos_ = cfg_.initialTargetRbtPos;
 
     std::string reply;
     if (udpRequestReply(cfg_.busCtrlPort, "acquire", reply, 2500))

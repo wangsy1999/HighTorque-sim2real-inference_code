@@ -2,6 +2,7 @@
 #include "hightorque_hw/oled_display.h"
 #include "hightorque_hw/power_bms.h"
 #include "hightorque_hw/yesense_imu.h"
+#include "pi_common/config_utils.h"
 #include "pi_common/control_signals.h"
 #include "pi_common/monitor_publisher.h"
 #include "pi_common/sys_utils.h"
@@ -13,9 +14,11 @@
 #include <dirent.h>
 #include <fstream>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <unistd.h>
+#include <yaml-cpp/yaml.h>
 
 namespace
 {
@@ -46,14 +49,14 @@ struct BaseOptions
 {
     std::string configFile;
     std::string robotParamFile;
-    std::string canIface{"can0"};
-    std::string oledPort{"/dev/ttyS4"};
-    std::string imuPort{"/dev/ttyS7"};
-    uint32_t imuBaud{460800};
-    std::string monitorHost{"127.0.0.1"};
-    uint16_t monitorPort{pi_common::kDefaultMonitorUdpPort};
-    uint16_t imuUdpPort{pi_common::kDefaultImuUdpPort};
-    uint16_t busCtrlPort{pi_common::kDefaultBusCtrlUdpPort};
+    std::string canIface;
+    std::string oledPort;
+    std::string imuPort;
+    uint32_t imuBaud{0};
+    std::string monitorHost;
+    uint16_t monitorPort{0};
+    uint16_t imuUdpPort{0};
+    uint16_t busCtrlPort{0};
     bool enablePower{true};
     bool enableOled{true};
     bool enableImu{true};
@@ -61,21 +64,20 @@ struct BaseOptions
     double readerRateHz{50.0};
 };
 
+uint16_t requirePort(const YAML::Node& parent, const char* key, const std::string& ctx)
+{
+    const int p = pi_common::requireScalar<int>(parent, key, ctx);
+    if (p < 1 || p > 65535) throw std::runtime_error("Invalid UDP port '" + std::string(key) + "' in " + ctx);
+    return static_cast<uint16_t>(p);
+}
+
 int parseArgs(int argc, char** argv, BaseOptions& opts)
 {
-    const std::string root = pi_common::findRepoRoot(argc > 0 ? argv[0] : nullptr);
-    opts.configFile = root + "/apps/locomotion/config/pi_locomotion.json";
-    opts.robotParamFile = root + "/hardware/config/12dof_STM32H730_pi_lubancat_params.yaml";
-
     for (int i = 1; i < argc; ++i)
     {
         const std::string arg(argv[i]);
         auto nextVal = [&](const char* flag) -> std::string {
-            if (i + 1 >= argc)
-            {
-                std::fprintf(stderr, "Missing value for %s\n", flag);
-                std::exit(2);
-            }
+            if (i + 1 >= argc) throw std::invalid_argument(std::string("Missing value for ") + flag);
             return std::string(argv[++i]);
         };
         if (arg == "--config")               opts.configFile = nextVal("--config");
@@ -96,18 +98,48 @@ int parseArgs(int argc, char** argv, BaseOptions& opts)
         else if (arg == "-h" || arg == "--help")
         {
             std::printf(
-                "Usage: %s [options]\n"
-                "  --config <json>        Locomotion JSON config\n"
-                "  --robot-param <yaml>   Motor/CANboard YAML\n"
-                "  --can-iface <can0>     BMS SocketCAN interface (default: can0)\n"
-                "  --oled-port <dev>      OLED UART device (default: /dev/ttyS4)\n"
-                "  --imu-port <dev>       Yesense IMU serial device (default: /dev/ttyS7)\n"
-                "  --imu-baud <baud>      Yesense IMU baudrate (default: 460800)\n"
+                "Usage: %s [--config JSON] [overrides...]\n"
+                "  --config <json>        Locomotion JSON config (provides hardware/runtime settings)\n"
+                "  --robot-param <yaml>   Override hardware.robot_param_path\n"
+                "  --can-iface <iface>    Override hardware.can_iface\n"
+                "  --oled-port <dev>      Override hardware.oled_port\n"
+                "  --imu-port <dev>       Override hardware.imu_port\n"
+                "  --imu-baud <baud>      Override hardware.imu_baud\n"
                 "  --no-power / --no-oled / --no-imu / --no-state-reader\n",
                 argv[0]);
             return 1;
         }
+        else
+        {
+            throw std::invalid_argument("Unknown argument: " + arg);
+        }
     }
+
+    if (opts.configFile.empty())
+    {
+        const std::string root = pi_common::findRepoRoot(argc > 0 ? argv[0] : nullptr);
+        if (!root.empty()) opts.configFile = root + "/apps/locomotion/config/pi_locomotion.json";
+    }
+    if (opts.configFile.empty())
+        throw std::runtime_error("Config path is empty (pass --config <json>)");
+
+    const YAML::Node root = YAML::LoadFile(opts.configFile);
+    const YAML::Node hw = pi_common::requireNode(root, "hardware", opts.configFile);
+    const YAML::Node rt = pi_common::requireNode(root, "runtime", opts.configFile);
+
+    if (opts.robotParamFile.empty())
+        opts.robotParamFile = pi_common::resolveRelativePath(
+            opts.configFile, pi_common::requireScalar<std::string>(hw, "robot_param_path", opts.configFile));
+    if (opts.canIface.empty()) opts.canIface = pi_common::requireScalar<std::string>(hw, "can_iface", opts.configFile);
+    if (opts.oledPort.empty()) opts.oledPort = pi_common::requireScalar<std::string>(hw, "oled_port", opts.configFile);
+    if (opts.imuPort.empty())  opts.imuPort  = pi_common::requireScalar<std::string>(hw, "imu_port", opts.configFile);
+    if (opts.imuBaud == 0)     opts.imuBaud  = pi_common::requireScalar<uint32_t>(hw, "imu_baud", opts.configFile);
+
+    if (opts.monitorHost.empty()) opts.monitorHost = pi_common::requireScalar<std::string>(rt, "monitor_host", opts.configFile);
+    if (opts.monitorPort == 0)    opts.monitorPort = requirePort(rt, "monitor_port", opts.configFile);
+    if (opts.imuUdpPort == 0)     opts.imuUdpPort  = requirePort(rt, "imu_udp_port", opts.configFile);
+    if (opts.busCtrlPort == 0)    opts.busCtrlPort = requirePort(rt, "bus_ctrl_port", opts.configFile);
+
     return 0;
 }
 
@@ -118,7 +150,29 @@ int main(int argc, char** argv)
     pi_common::installSignalHandlers();
 
     BaseOptions opts;
-    if (parseArgs(argc, argv, opts) != 0) return 0;
+    try
+    {
+        if (parseArgs(argc, argv, opts) != 0) return 0;
+    }
+    catch (const std::exception& e)
+    {
+        std::fprintf(stderr, "[pi_base] Error: %s\n", e.what());
+        return 1;
+    }
+
+    hightorque_hw::RobotHardwareConfig hwCfg;
+    std::string hwErr;
+    if (!hightorque_hw::RobotHardwareConfig::loadFromYaml(opts.robotParamFile, hwCfg, &hwErr) || hwCfg.canboards.empty())
+    {
+        std::fprintf(stderr, "[pi_base] Error: Failed to load robot hardware YAML (%s): %s\n",
+                     opts.robotParamFile.c_str(), hwErr.c_str());
+        return 1;
+    }
+    int canCounts[4] = {0, 0, 0, 0};
+    for (size_t i = 0; i < 4 && i < hwCfg.canboards[0].ports.size(); ++i)
+    {
+        canCounts[i] = static_cast<int>(hwCfg.canboards[0].ports[i].motors.size());
+    }
 
     std::printf("=== HighTorque Mini Pi Base Daemon (0-ROS Native C++) ===\n");
 
@@ -127,21 +181,6 @@ int main(int argc, char** argv)
 
     pi_common::UdpSender imuBroadcast;
     imuBroadcast.init("127.0.0.1", opts.imuUdpPort);
-
-    int canCounts[4] = {6, 6, 0, 0};
-    {
-        hightorque_hw::RobotHardwareConfig hwCfg;
-        if (hightorque_hw::RobotHardwareConfig::loadFromYaml(opts.robotParamFile, hwCfg) &&
-            !hwCfg.canboards.empty())
-        {
-            for (size_t i = 0; i < 4; ++i)
-            {
-                canCounts[i] = (i < hwCfg.canboards[0].ports.size())
-                                   ? static_cast<int>(hwCfg.canboards[0].ports[i].motors.size())
-                                   : 0;
-            }
-        }
-    }
 
     hightorque_hw::OledDisplay oled;
     if (opts.enableOled)
@@ -157,10 +196,7 @@ int main(int argc, char** argv)
     if (opts.enablePower)
     {
         std::string bmsErr;
-        if (!bms.start(
-                opts.canIface,
-                [&](const hightorque_hw::PowerBmsState& st) { monitorPub.publishBattery(st); },
-                &bmsErr))
+        if (!bms.start(opts.canIface, nullptr, &bmsErr))
         {
             std::fprintf(stderr, "[pi_base] WARN: Power BMS unavailable (%s)\n", bmsErr.c_str());
         }
