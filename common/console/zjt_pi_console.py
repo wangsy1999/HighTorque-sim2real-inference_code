@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Jintao Zhang
+# Author: Jintao Zhang
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
+# Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
+
 """No-ROS PyQt5 console for HighTorque model control.
 
 Ported from the original zjt_pi_new console_node.py layout:

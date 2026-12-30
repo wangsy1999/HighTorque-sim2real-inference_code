@@ -1,3 +1,8 @@
+// Copyright (c) 2026 Jintao Zhang
+// Author: Jintao Zhang
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
+
 // control/torque/torque.hpp
 //
 // 根据 Actual / Target 做每关节 PD，结果写 Target.Joint_tau。

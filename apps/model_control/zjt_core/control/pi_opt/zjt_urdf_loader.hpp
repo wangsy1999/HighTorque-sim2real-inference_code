@@ -1,3 +1,8 @@
+// Copyright (c) 2026 Jintao Zhang
+// Author: Jintao Zhang
+// SPDX-License-Identifier: LicenseRef-MITNC-1.1
+// Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
+
 // Header-only URDF -> pinocchio::Model builder using Boost.PropertyTree.
 // Eliminates runtime dependency on libpinocchio_parsers.so, libcoal.so,
 // liburdfdom, libassimp, and liboctomap across both x86_64 and ARM64.

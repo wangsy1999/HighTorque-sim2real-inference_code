@@ -1,3 +1,8 @@
+# Copyright (c) 2026 Jintao Zhang
+# Author: Jintao Zhang
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
+# Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
+
 # Non-RL model-based bipedal control core (FK/QP-IK, StateEstimation, LIPM/DCM Walk, Wrench QP, WBC-QP)
 
 add_library(zjt_pi_control_core STATIC
