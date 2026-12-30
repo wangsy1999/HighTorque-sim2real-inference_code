@@ -22,8 +22,20 @@ bool ImuFeed::ingestSample(const hightorque_hw::ImuSample& s)
     double pgx = 0.0, pgy = 0.0, pgz = -1.0;
     projectedGravityFromQuat(s.qw, s.qx, s.qy, s.qz, pgx, pgy, pgz);
 
+    const double roll = std::isfinite(s.rollRad) ? s.rollRad : 0.0;
+    const double pitch = std::isfinite(s.pitchRad) ? s.pitchRad : 0.0;
+    const double yaw = std::isfinite(s.yawRad) ? s.yawRad : 0.0;
+    const double ax = std::isfinite(s.axMS2) ? s.axMS2 : 0.0;
+    const double ay = std::isfinite(s.ayMS2) ? s.ayMS2 : 0.0;
+    const double az = std::isfinite(s.azMS2) ? s.azMS2 : 9.81;
+
     std::lock_guard<std::mutex> lk(mutex_);
-    latest_ = {true, monotonicNowSec(), s.qw, s.qx, s.qy, s.qz, s.gxRadS, s.gyRadS, s.gzRadS, pgx, pgy, pgz};
+    latest_ = {true, monotonicNowSec(),
+               s.qw, s.qx, s.qy, s.qz,
+               roll, pitch, yaw,
+               s.gxRadS, s.gyRadS, s.gzRadS,
+               ax, ay, az,
+               pgx, pgy, pgz};
     return true;
 }
 

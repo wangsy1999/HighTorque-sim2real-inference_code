@@ -98,7 +98,7 @@
                 <geom size="0.039 0.04 0.025" type="box" rgba="0.75294 0.75294 0.75294 1"/>
                 <body name="r_ankle_roll_link" pos="0.07525 0.0027 0">
                   <inertial pos="-0.0238368 0.00019256 -0.0144649" quat="0.5599 0.43068 0.434161 0.559045" mass="0.518685" diaginertia="0.00113169 0.00103133 0.000283273"/>
-                  <joint name="r_ankle_roll_joint" pos="0 0 0" axis="1 0 0" range="-0.15 0.15"/>
+                  <joint name="r_ankle_roll_joint" pos="0 0 0" axis="1 0 0" range="-0.4 0.4"/>
                   <geom type="mesh" contype="0" conaffinity="0" group="1" density="0" rgba="0.75294 0.75294 0.75294 1" mesh="r_ankle_roll_link"/>
                   <geom type="mesh" rgba="0.75294 0.75294 0.75294 1" mesh="r_ankle_roll_link"/>
                 </body>
@@ -134,7 +134,7 @@
                 <geom size="0.039 0.04 0.025" type="box" rgba="0.75294 0.75294 0.75294 1"/>
                 <body name="l_ankle_roll_link" pos="0.07525 0 0">
                   <inertial pos="-0.0238368 0.00019256 -0.0144649" quat="0.5599 0.43068 0.434161 0.559045" mass="0.518685" diaginertia="0.00113169 0.00103133 0.000283273"/>
-                  <joint name="l_ankle_roll_joint" pos="0 0 0" axis="1 0 0" range="-0.15 0.15"/>
+                  <joint name="l_ankle_roll_joint" pos="0 0 0" axis="1 0 0" range="-0.4 0.4"/>
                   <geom type="mesh" contype="0" conaffinity="0" group="1" density="0" rgba="0.75294 0.75294 0.75294 1" mesh="l_ankle_roll_link"/>
                   <geom type="mesh" rgba="0.75294 0.75294 0.75294 1" mesh="l_ankle_roll_link"/>
                 </body>

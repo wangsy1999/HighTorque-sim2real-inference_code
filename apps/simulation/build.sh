@@ -13,3 +13,4 @@ cmake -S "$script_dir" -B "$build_dir" -DCMAKE_BUILD_TYPE=Release
 cmake --build "$build_dir" -j
 "$build_dir/test_policy_core" "$root_dir/apps/locomotion/config/pi_locomotion.json"
 echo "Built: $build_dir/libhightorque_policy_core.so"
+echo "Built: $build_dir/libhightorque_model_control_core.so"

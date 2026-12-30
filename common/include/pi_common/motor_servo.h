@@ -29,6 +29,12 @@ struct MotorServoConfig
     std::vector<double> kp, kd, initialTargetRbtPos;
     double pdCtrlFreq{500.0}, startupTimeout{10.0}, protectKd{1.0}, maxTiltRad{0.80};
     bool tiltProtectEnable{true}, faultProtectEnable{false};
+    // Optional MIT / extended safety parameters (trailing defaults preserve aggregate init).
+    std::vector<double> torqueLimit;
+    bool lowLevelPdEnable{false};
+    std::vector<double> jointPosLower, jointPosUpper;
+    double protectionKd{0.0};
+    double protectionDuration{0.3};
 };
 
 struct PdTimingStats
@@ -105,11 +111,16 @@ public:
 
     bool setTarget(const double* rbtTargets, int count);
     bool setTarget(const std::vector<double>& rbtTargets);
+    bool setMitTarget(const double* rbtPos, const double* rbtVel, const double* rbtTau, int count);
+    bool setMitTarget(const std::vector<double>& rbtPos,
+                      const std::vector<double>& rbtVel,
+                      const std::vector<double>& rbtTau);
     void enterDamping(double durationSec = 0.3);
     void relax() { mode_.store(Mode::Relaxed); }
 
     bool isActive() const { return mode_.load() == Mode::Active; }
     bool consumeSafetyTripped() { return safetyTripped_.exchange(false); }
+    std::string lastSafetyTripReason() const;
     void clearSafetyTripped() { safetyTripped_.store(false); }
     bool getLatestJointState(JointStateSnapshot& out) const;
     PdTimingStats consumeTimingStats();
@@ -119,7 +130,7 @@ private:
     enum class Mode { Relaxed = 0, Active = 1, Damping = 2 };
 
     void pdControlLoop();
-    void sendProtectDamping();
+    void sendProtectDamping(double kdOverride = 0.0);
 
     MotorServoConfig cfg_;
     std::unique_ptr<hightorque_hw::MotorRobot> rb_;
@@ -135,10 +146,16 @@ private:
     JointStateSnapshot latestState_;
     std::mutex targetMutex_;
     std::vector<double> targetRbtPos_;
+    std::vector<double> targetRbtVel_;
+    std::vector<double> targetRbtTau_;
+    bool useMitTarget_{false};
     std::mutex dampingMutex_;
     double dampingUntilSec_{0.0};
+    double activeDampingKd_{0.0};
     std::mutex timingMutex_;
     PdTimingStats timing_;
+    mutable std::mutex tripReasonMutex_;
+    std::string lastTripReason_;
 };
 
 } // namespace pi_common

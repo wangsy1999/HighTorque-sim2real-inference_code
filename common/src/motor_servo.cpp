@@ -35,6 +35,9 @@ bool MotorServo::start(const MotorServoConfig& cfg, std::atomic<bool>* externalQ
         return false;
     }
     targetRbtPos_ = cfg_.initialTargetRbtPos;
+    targetRbtVel_.assign(n, 0.0);
+    targetRbtTau_.assign(n, 0.0);
+    useMitTarget_ = false;
 
     std::string reply;
     if (!udpRequestReply(cfg_.busCtrlPort, "acquire", reply, 2500) || reply.rfind("ok:", 0) != 0)
@@ -103,7 +106,12 @@ bool MotorServo::setTarget(const double* rbtTargets, int count)
     {
         std::lock_guard<std::mutex> lk(targetMutex_);
         for (int i = 0; i < cfg_.jointMap.numJoints; ++i)
+        {
             targetRbtPos_[static_cast<size_t>(i)] = rbtTargets[i];
+            targetRbtVel_[static_cast<size_t>(i)] = 0.0;
+            targetRbtTau_[static_cast<size_t>(i)] = 0.0;
+        }
+        useMitTarget_ = false;
     }
     mode_.store(Mode::Active);
     return true;
@@ -114,11 +122,48 @@ bool MotorServo::setTarget(const std::vector<double>& rbtTargets)
     return setTarget(rbtTargets.data(), static_cast<int>(rbtTargets.size()));
 }
 
+bool MotorServo::setMitTarget(const double* rbtPos, const double* rbtVel, const double* rbtTau, int count)
+{
+    if (!rbtPos || !rbtVel || !rbtTau || count < cfg_.jointMap.numJoints) return false;
+    for (int i = 0; i < cfg_.jointMap.numJoints; ++i)
+    {
+        if (!std::isfinite(rbtPos[i]) || !std::isfinite(rbtVel[i]) || !std::isfinite(rbtTau[i]))
+            return false;
+    }
+    {
+        std::lock_guard<std::mutex> lk(targetMutex_);
+        for (int i = 0; i < cfg_.jointMap.numJoints; ++i)
+        {
+            const size_t idx = static_cast<size_t>(i);
+            targetRbtPos_[idx] = rbtPos[i];
+            targetRbtVel_[idx] = rbtVel[i];
+            targetRbtTau_[idx] = rbtTau[i];
+        }
+        useMitTarget_ = true;
+    }
+    mode_.store(Mode::Active);
+    return true;
+}
+
+bool MotorServo::setMitTarget(const std::vector<double>& rbtPos,
+                              const std::vector<double>& rbtVel,
+                              const std::vector<double>& rbtTau)
+{
+    const int n = cfg_.jointMap.numJoints;
+    if (static_cast<int>(rbtPos.size()) < n || static_cast<int>(rbtVel.size()) < n ||
+        static_cast<int>(rbtTau.size()) < n)
+    {
+        return false;
+    }
+    return setMitTarget(rbtPos.data(), rbtVel.data(), rbtTau.data(), n);
+}
+
 void MotorServo::enterDamping(double durationSec)
 {
     {
         std::lock_guard<std::mutex> lk(dampingMutex_);
         dampingUntilSec_ = (durationSec > 0.0) ? (monotonicNowSec() + durationSec) : 0.0;
+        activeDampingKd_ = cfg_.protectKd;
     }
     mode_.store(Mode::Damping);
 }
@@ -138,10 +183,16 @@ PdTimingStats MotorServo::consumeTimingStats()
     return snap;
 }
 
-void MotorServo::sendProtectDamping()
+std::string MotorServo::lastSafetyTripReason() const
+{
+    std::lock_guard<std::mutex> lk(tripReasonMutex_);
+    return lastTripReason_;
+}
+
+void MotorServo::sendProtectDamping(double kdOverride)
 {
     if (!rb_) return;
-    const float kd = static_cast<float>(cfg_.protectKd);
+    const float kd = static_cast<float>(kdOverride > 0.0 ? kdOverride : cfg_.protectKd);
     for (size_t i = 0; i < rb_->motorCount(); ++i) rb_->motor(i)->setPosVelTqeKpKd(0, 0, 0, 0, kd);
     rb_->sendMotorCommands();
 }
@@ -198,6 +249,11 @@ void MotorServo::pdControlLoop()
     double prevTickSec = 0.0;
     const int n = cfg_.jointMap.numJoints;
     std::vector<double> rbtTarget(static_cast<size_t>(n), 0.0);
+    std::vector<double> rbtVel(static_cast<size_t>(n), 0.0);
+    std::vector<double> rbtTau(static_cast<size_t>(n), 0.0);
+    std::vector<double> measuredQ(static_cast<size_t>(n), 0.0);
+    const bool hasJointLimits = (static_cast<int>(cfg_.jointPosLower.size()) == n &&
+                                 static_cast<int>(cfg_.jointPosUpper.size()) == n);
 
     while (pdRunning_.load() && !(externalQuit_ && externalQuit_->load()))
     {
@@ -220,16 +276,69 @@ void MotorServo::pdControlLoop()
                                   &latestState_.motorOnline, &fault);
             latestState_.timestampSec = tickStartSec;
             latestState_.received = true;
+            if (hasJointLimits) measuredQ = latestState_.q;
         }
 
         Mode mode = mode_.load();
         if (mode == Mode::Active)
         {
-            const bool tiltTrip = cfg_.tiltProtectEnable && projGzFn_ &&
-                                  (tiltFromProjectedGravityZ(projGzFn_()) > cfg_.maxTiltRad);
-            if ((cfg_.faultProtectEnable && fault) || tiltTrip)
+            bool limitTrip = false;
+            int limitJoint = -1;
+            double limitVal = 0.0;
+            double limitLo = 0.0;
+            double limitHi = 0.0;
+            if (hasJointLimits)
             {
-                enterDamping(0.3);
+                for (int i = 0; i < n; ++i)
+                {
+                    const size_t idx = static_cast<size_t>(i);
+                    if (measuredQ[idx] < cfg_.jointPosLower[idx] || measuredQ[idx] > cfg_.jointPosUpper[idx])
+                    {
+                        limitTrip = true;
+                        limitJoint = i;
+                        limitVal = measuredQ[idx];
+                        limitLo = cfg_.jointPosLower[idx];
+                        limitHi = cfg_.jointPosUpper[idx];
+                        break;
+                    }
+                }
+            }
+            const double tiltRad = (cfg_.tiltProtectEnable && projGzFn_)
+                                       ? tiltFromProjectedGravityZ(projGzFn_())
+                                       : 0.0;
+            const bool tiltTrip = cfg_.tiltProtectEnable && projGzFn_ && (tiltRad > cfg_.maxTiltRad);
+            const bool faultTrip = cfg_.faultProtectEnable && fault;
+            if (faultTrip || tiltTrip || limitTrip)
+            {
+                char reasonBuf[192];
+                if (limitTrip)
+                {
+                    std::snprintf(reasonBuf, sizeof(reasonBuf),
+                                  "joint[%d] limit (q=%.3f rad outside [%.3f, %.3f])",
+                                  limitJoint, limitVal, limitLo, limitHi);
+                }
+                else if (tiltTrip)
+                {
+                    std::snprintf(reasonBuf, sizeof(reasonBuf),
+                                  "tilt (%.3f rad / %.1f deg > max %.3f rad)",
+                                  tiltRad, tiltRad * (180.0 / M_PI), cfg_.maxTiltRad);
+                }
+                else
+                {
+                    std::snprintf(reasonBuf, sizeof(reasonBuf), "motor fault");
+                }
+                {
+                    std::lock_guard<std::mutex> lk(tripReasonMutex_);
+                    lastTripReason_ = reasonBuf;
+                }
+                const double dur = (cfg_.protectionDuration > 0.0) ? cfg_.protectionDuration : 0.3;
+                const double kdProt = (cfg_.protectionKd > 0.0) ? cfg_.protectionKd : cfg_.protectKd;
+                {
+                    std::lock_guard<std::mutex> lk(dampingMutex_);
+                    dampingUntilSec_ = monotonicNowSec() + dur;
+                    activeDampingKd_ = kdProt;
+                }
+                mode_.store(Mode::Damping);
                 safetyTripped_.store(true);
                 mode = Mode::Damping;
             }
@@ -240,29 +349,55 @@ void MotorServo::pdControlLoop()
             const double now = monotonicNowSec();
             if (prevMode != Mode::Active) rampStartSec = now;
             const double kpScale = std::clamp((now - rampStartSec) / 0.35, 0.0, 1.0);
+            bool useMit = false;
             {
                 std::lock_guard<std::mutex> lk(targetMutex_);
                 rbtTarget = targetRbtPos_;
+                rbtVel = targetRbtVel_;
+                rbtTau = targetRbtTau_;
+                useMit = useMitTarget_;
             }
             for (int i = 0; i < n; ++i)
             {
                 const size_t idx = static_cast<size_t>(i);
                 const float mtrPos = static_cast<float>(
                     cfg_.jointMap.robotToMotorPos(i, std::clamp(rbtTarget[idx], -3.14, 3.14)));
-                rb_->motor(static_cast<size_t>(cfg_.jointMap.mapIndex[idx]))
-                    ->setPosVelTqeKpKd(mtrPos, 0, 0, static_cast<float>(cfg_.kp[idx] * kpScale),
-                                       static_cast<float>(cfg_.kd[idx]));
+                if (useMit)
+                {
+                    const double lim = (idx < cfg_.torqueLimit.size() && cfg_.torqueLimit[idx] > 0.0)
+                                           ? cfg_.torqueLimit[idx]
+                                           : 21.0;
+                    const double clampedTau = std::clamp(rbtTau[idx], -lim, lim);
+                    const float mtrVel = static_cast<float>(cfg_.jointMap.robotToMotorVel(i, rbtVel[idx]));
+                    const float mtrTau = static_cast<float>(cfg_.jointMap.robotToMotorTorque(i, clampedTau));
+                    const float kp = (cfg_.lowLevelPdEnable && idx < cfg_.kp.size())
+                                         ? static_cast<float>(cfg_.kp[idx] * kpScale)
+                                         : 0.0f;
+                    const float kd = (cfg_.lowLevelPdEnable && idx < cfg_.kd.size())
+                                         ? static_cast<float>(cfg_.kd[idx])
+                                         : 0.0f;
+                    rb_->motor(static_cast<size_t>(cfg_.jointMap.mapIndex[idx]))
+                        ->setPosVelTqeKpKd(mtrPos, mtrVel, mtrTau, kp, kd);
+                }
+                else
+                {
+                    rb_->motor(static_cast<size_t>(cfg_.jointMap.mapIndex[idx]))
+                        ->setPosVelTqeKpKd(mtrPos, 0, 0, static_cast<float>(cfg_.kp[idx] * kpScale),
+                                           static_cast<float>(cfg_.kd[idx]));
+                }
             }
             rb_->sendMotorCommands();
         }
         else if (mode == Mode::Damping)
         {
-            sendProtectDamping();
             double until = 0.0;
+            double kdDamp = cfg_.protectKd;
             {
                 std::lock_guard<std::mutex> lk(dampingMutex_);
                 until = dampingUntilSec_;
+                if (activeDampingKd_ > 0.0) kdDamp = activeDampingKd_;
             }
+            sendProtectDamping(kdDamp);
             if (until > 0.0 && monotonicNowSec() >= until) mode_.store(Mode::Relaxed);
         }
         else

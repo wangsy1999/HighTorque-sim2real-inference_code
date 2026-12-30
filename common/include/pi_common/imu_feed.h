@@ -21,7 +21,9 @@ struct ImuSnapshot
     bool received{false};
     double timestampSec{0.0};
     double qw{1.0}, qx{0.0}, qy{0.0}, qz{0.0};
+    double rollRad{0.0}, pitchRad{0.0}, yawRad{0.0};
     double gxRadS{0.0}, gyRadS{0.0}, gzRadS{0.0};
+    double axMS2{0.0}, ayMS2{0.0}, azMS2{9.81};
     double projGx{0.0}, projGy{0.0}, projGz{-1.0};
 };
 

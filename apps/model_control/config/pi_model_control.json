@@ -1,0 +1,59 @@
+{
+  "num_actions": 12,
+  "control_frequency": 250.0,
+  "pd_ctrl_freq": 500.0,
+  "urdf_path": "../zjt_core/control/pi_opt/pi_12dof_release_v1.urdf",
+  "joint_names": [
+    "l_hip_pitch", "l_hip_roll", "l_thigh", "l_calf", "l_ankle_pitch", "l_ankle_roll",
+    "r_hip_pitch", "r_hip_roll", "r_thigh", "r_calf", "r_ankle_pitch", "r_ankle_roll"
+  ],
+  "low_level_pd_enable": false,
+  "low_level_kp": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+  "low_level_kd": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+  "torque_limit": [21.0, 21.0, 21.0, 21.0, 21.0, 21.0, 21.0, 21.0, 21.0, 21.0, 21.0, 21.0],
+  "commands": {
+    "lin_vel_x": [-0.30, 0.40],
+    "lin_vel_y": [-0.20, 0.20],
+    "ang_vel_z": [-0.40, 0.40]
+  },
+  "hardware": {
+    "robot_param_path": "../../../hardware/config/12dof_STM32H730_pi_lubancat_params.yaml",
+    "imu_port": "/dev/ttyS7",
+    "imu_baud": 460800,
+    "joy_device": "/dev/input/js0",
+    "can_iface": "can0",
+    "oled_port": "/dev/ttyS4",
+    "map_index": [5, 4, 3, 2, 1, 0, 11, 10, 9, 8, 7, 6],
+    "motor_direction": [1, 1, -1, -1, 1, 1, -1, 1, -1, 1, -1, 1],
+    "stop_kd": 1.0,
+    "damping_duration_s": 0.3,
+    "protection_kd": 5.0,
+    "protection_duration_s": 0.5,
+    "tilt_protect_enable": true,
+    "max_tilt_rad": 1.20,
+    "fault_protect_enable": false,
+    "joint_position_lower": [
+      -1.8000, -0.5000, -0.8000, -0.5000, -1.2000, -0.6500,
+      -1.8000, -0.7500, -0.8500, -0.5000, -1.2000, -0.6500
+    ],
+    "joint_position_upper": [
+       1.8000,  0.7500,  0.8500,  2.5000,  1.2000,  0.6500,
+       1.8000,  0.5000,  0.8000,  2.5000,  1.2000,  0.6500
+    ],
+    "startup_timeout_s": 10.0,
+    "state_timeout_ms": 500
+  },
+  "runtime": {
+    "dry_run": true,
+    "allow_real_output": true,
+    "enable_keyboard": true,
+    "enable_joystick": true,
+    "record_csv": false,
+    "csv_log_dir": "data_log",
+    "monitor_host": "127.0.0.1",
+    "monitor_port": 19870,
+    "cmd_port": 19871,
+    "imu_udp_port": 19872,
+    "bus_ctrl_port": 19873
+  }
+}

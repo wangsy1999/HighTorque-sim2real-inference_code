@@ -1,0 +1,196 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Auto-generated from apps/simulation/assets/mini_pi/mjcf/pi_12dof_release_v1.xml -->
+<robot name="pi_12dof_release_v1">
+  <link name="world" />
+  <joint name="floatjoint" type="floating">
+    <parent link="world" />
+    <child link="torso" />
+  </joint>
+  <link name="torso">
+    <inertial>
+      <origin xyz="0.00242324 -5.699e-05 0.0403008" rpy="0 0 0" />
+      <mass value="2.1609" />
+      <inertia ixx="0.0090096773" ixy="-2.5330054e-05" ixz="-0.00013112" iyy="0.0097816562" iyz="2.0001119e-07" izz="0.0041655366" />
+    </inertial>
+  </link>
+  <link name="Rhipp">
+    <inertial>
+      <origin xyz="0.00089428 -0.0552774 -0.00027276" rpy="0 0 0" />
+      <mass value="0.369998" />
+      <inertia ixx="8.3070026e-05" ixy="2.0000125e-07" ixz="-4.9995426e-08" iyy="9.8100034e-05" iyz="-6.9999309e-07" izz="0.00010849994" />
+    </inertial>
+  </link>
+  <joint name="rhippitch" type="revolute">
+    <origin xyz="-5.1979e-05 -0.0233 -0.033" rpy="0 0 0" />
+    <parent link="torso" />
+    <child link="Rhipp" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.5" upper="1.5" effort="21" velocity="7.854" />
+    <dynamics damping="0.02" friction="0.0" />
+  </joint>
+  <link name="Rhipr">
+    <inertial>
+      <origin xyz="-0.00180153 0.00025956 -0.0608194" rpy="0 0 0" />
+      <mass value="0.388516" />
+      <inertia ixx="0.00027041977" ixy="3.899979e-07" ixz="3.3119948e-05" iyy="0.00033420025" iyz="8.700253e-07" izz="0.00013616997" />
+    </inertial>
+  </link>
+  <joint name="rhiproll" type="revolute">
+    <origin xyz="0.00025 -0.0568 0" rpy="0 0 0" />
+    <parent link="Rhipp" />
+    <child link="Rhipr" />
+    <axis xyz="1 0 0" />
+    <limit lower="-0.5" upper="0.12" effort="21" velocity="7.854" />
+    <dynamics damping="0.02" friction="0.0" />
+  </joint>
+  <link name="Rfemy">
+    <inertial>
+      <origin xyz="0 0.00116854 -0.047559" rpy="0 0 0" />
+      <mass value="0.112709" />
+      <inertia ixx="0.00012496" ixy="0" ixz="0" iyy="5.8200012e-05" iyz="3.1900087e-06" izz="9.4379988e-05" />
+    </inertial>
+  </link>
+  <joint name="rfemyaw" type="revolute">
+    <origin xyz="-0.00025 0 -0.06925" rpy="0 0 0" />
+    <parent link="Rhipr" />
+    <child link="Rfemy" />
+    <axis xyz="0 0 1" />
+    <limit lower="-0.6" upper="0.3" effort="21" velocity="7.854" />
+    <dynamics damping="0.02" friction="0.0" />
+  </joint>
+  <link name="Rtib">
+    <inertial>
+      <origin xyz="-0.00026627 -0.00116537 -0.0697121" rpy="0 0 0" />
+      <mass value="0.813742" />
+      <inertia ixx="0.0035212279" ixy="1.9995382e-07" ixz="-7.1999908e-07" iyy="0.0034994628" iyz="-2.0720078e-05" izz="0.00017468028" />
+    </inertial>
+  </link>
+  <joint name="rtibpitch" type="revolute">
+    <origin xyz="0 -0.0027 -0.07025" rpy="0 0 0" />
+    <parent link="Rfemy" />
+    <child link="Rtib" />
+    <axis xyz="0 1 0" />
+    <limit lower="0" upper="2.3" effort="21" velocity="7.854" />
+    <dynamics damping="0.02" friction="0.0" />
+  </joint>
+  <link name="Rfootp">
+    <inertial>
+      <origin xyz="0.00467932 0.00347699 0" rpy="0 0 0" />
+      <mass value="0.175924" />
+      <inertia ixx="0.00011981002" ixy="6.4000032e-07" ixz="0" iyy="0.00022178998" iyz="0" izz="0.00030766" />
+    </inertial>
+  </link>
+  <joint name="rfootpitch" type="revolute">
+    <origin xyz="0 0 -0.14" rpy="0 0 0" />
+    <parent link="Rtib" />
+    <child link="Rfootp" />
+    <axis xyz="0 1 0" />
+    <limit lower="-0.9" upper="0.9" effort="21" velocity="7.854" />
+    <dynamics damping="0.02" friction="0.0" />
+  </joint>
+  <link name="Rfootr">
+    <inertial>
+      <origin xyz="-0.0238368 0.00019256 -0.0144649" rpy="0 0 0" />
+      <mass value="0.518685" />
+      <inertia ixx="0.00033079989" ixy="-2.4904743e-06" ixz="-0.00018245046" iyy="0.00113168" iyz="-1.0600658e-06" izz="0.00098381314" />
+    </inertial>
+  </link>
+  <joint name="rfootroll" type="revolute">
+    <origin xyz="0.07525 0.0027 0" rpy="0 0 0" />
+    <parent link="Rfootp" />
+    <child link="Rfootr" />
+    <axis xyz="1 0 0" />
+    <limit lower="-0.4" upper="0.4" effort="21" velocity="7.854" />
+    <dynamics damping="0.02" friction="0.0" />
+  </joint>
+  <link name="Lhipp">
+    <inertial>
+      <origin xyz="0.00086268 0.0544191 -0.00025859" rpy="0 0 0" />
+      <mass value="0.389686" />
+      <inertia ixx="0.00010075972" ixy="-4.2004607e-07" ixz="-3.9992076e-08" iyy="0.00010507019" iyz="-2.9999841e-07" izz="0.00012834009" />
+    </inertial>
+  </link>
+  <joint name="lhippitch" type="revolute">
+    <origin xyz="-5.1979e-05 0.0233 -0.033" rpy="0 0 0" />
+    <parent link="torso" />
+    <child link="Lhipp" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.5" upper="1.5" effort="21" velocity="7.854" />
+    <dynamics damping="0.02" friction="0.0" />
+  </joint>
+  <link name="Lhipr">
+    <inertial>
+      <origin xyz="-0.00207707 0.00026598 -0.0608194" rpy="0 0 0" />
+      <mass value="0.388516" />
+      <inertia ixx="0.00027067994" ixy="-7.6006703e-07" ixz="3.1360056e-05" iyy="0.00033320039" iyz="8.8003513e-07" izz="0.00013542966" />
+    </inertial>
+  </link>
+  <joint name="lhiproll" type="revolute">
+    <origin xyz="0 0.0568 0" rpy="0 0 0" />
+    <parent link="Lhipp" />
+    <child link="Lhipr" />
+    <axis xyz="1 0 0" />
+    <limit lower="-0.12" upper="0.5" effort="21" velocity="7.854" />
+    <dynamics damping="0.02" friction="0.0" />
+  </joint>
+  <link name="Lfemy">
+    <inertial>
+      <origin xyz="0 -0.00115822 -0.047559" rpy="0 0 0" />
+      <mass value="0.112709" />
+      <inertia ixx="0.00012497" ixy="0" ixz="0" iyy="5.8199999e-05" iyz="-3.2100299e-06" izz="9.4380001e-05" />
+    </inertial>
+  </link>
+  <joint name="lfemyaw" type="revolute">
+    <origin xyz="0 0 -0.06925" rpy="0 0 0" />
+    <parent link="Lhipr" />
+    <child link="Lfemy" />
+    <axis xyz="0 0 1" />
+    <limit lower="-0.3" upper="0.6" effort="21" velocity="7.854" />
+    <dynamics damping="0.02" friction="0.0" />
+  </joint>
+  <link name="Ltib">
+    <inertial>
+      <origin xyz="0.00026627 0.00386537 -0.0697121" rpy="0 0 0" />
+      <mass value="0.813742" />
+      <inertia ixx="0.0035212279" ixy="1.9995382e-07" ixz="7.1999908e-07" iyy="0.0034994628" iyz="2.0720078e-05" izz="0.00017468028" />
+    </inertial>
+  </link>
+  <joint name="ltibpitch" type="revolute">
+    <origin xyz="0 0 -0.07025" rpy="0 0 0" />
+    <parent link="Lfemy" />
+    <child link="Ltib" />
+    <axis xyz="0 1 0" />
+    <limit lower="0" upper="2.3" effort="21" velocity="7.854" />
+    <dynamics damping="0.02" friction="0.0" />
+  </joint>
+  <link name="Lfootp">
+    <inertial>
+      <origin xyz="0.00467932 -0.00077699 0" rpy="0 0 0" />
+      <mass value="0.175924" />
+      <inertia ixx="0.00011981002" ixy="-6.4000032e-07" ixz="0" iyy="0.00022178998" iyz="0" izz="0.00030766" />
+    </inertial>
+  </link>
+  <joint name="lfootpitch" type="revolute">
+    <origin xyz="0 0 -0.14" rpy="0 0 0" />
+    <parent link="Ltib" />
+    <child link="Lfootp" />
+    <axis xyz="0 1 0" />
+    <limit lower="-0.9" upper="0.9" effort="21" velocity="7.854" />
+    <dynamics damping="0.02" friction="0.0" />
+  </joint>
+  <link name="Lfootr">
+    <inertial>
+      <origin xyz="-0.0238368 0.00019256 -0.0144649" rpy="0 0 0" />
+      <mass value="0.518685" />
+      <inertia ixx="0.00033079989" ixy="-2.4904743e-06" ixz="-0.00018245046" iyy="0.00113168" iyz="-1.0600658e-06" izz="0.00098381314" />
+    </inertial>
+  </link>
+  <joint name="lfootroll" type="revolute">
+    <origin xyz="0.07525 0 0" rpy="0 0 0" />
+    <parent link="Lfootp" />
+    <child link="Lfootr" />
+    <axis xyz="1 0 0" />
+    <limit lower="-0.4" upper="0.4" effort="21" velocity="7.854" />
+    <dynamics damping="0.02" friction="0.0" />
+  </joint>
+</robot>

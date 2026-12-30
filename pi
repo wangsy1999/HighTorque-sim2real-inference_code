@@ -7,30 +7,73 @@ set -euo pipefail
 
 repo_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 locomotion_bin="$repo_dir/build/pi_locomotion"
+model_control_bin="$repo_dir/build/pi_model_control"
 base_bin="$repo_dir/build/pi_base"
 default_config="$repo_dir/apps/locomotion/config/pi_locomotion.json"
+model_control_config="$repo_dir/apps/model_control/config/pi_model_control.json"
 
 usage() {
     cat <<'HELP'
 Usage:
-  ./pi check [options]            Offline policy verification (no hardware)
+  ./pi check [options]            Offline RL policy verification (no hardware)
   ./pi joystick [DEVICE]          Read-only joystick diagnostic (defaults to JSON hardware.joy_device)
   ./pi read-only [options]        Read-only hardware check (IMU + motors, zero torque)
-  ./pi real [options]             Hardware locomotion control (starts in safe DRY-RUN)
-  ./pi sim [options]              MuJoCo Sim2Sim verification (apps/simulation/run.sh)
+  ./pi real [options]             Hardware RL locomotion control (starts in safe DRY-RUN)
+  ./pi sim [options]              MuJoCo RL Sim2Sim verification (apps/simulation/run.sh)
+  ./pi model-control <subcmd>     Non-RL model control (aliases: mc, wbc):
+       check | read-only | joystick | real | sim
   ./pi base [options]             Resident base daemon (BMS + OLED + IMU + read-only monitor)
   ./pi monitor [HOST] [PORT]      Read-only web joint & IMU monitor (default: 0.0.0.0 8765)
   ./pi build [cmake args...]      Build C++ binaries and run offline unit tests
   ./pi help                       Show this help
 
 Hardware control workflow (aligned with g1_deploy):
-  Dry-run preview : P -> wait -> R (motors stay relaxed)
-  Real handover   : center sticks -> 9/Start -> P -> wait -> R
-  Emergency stop  : Space / Ctrl+C / Joystick BACK
+  RL Dry-run / Real : P -> wait -> R  |  center sticks -> 9/Start -> P -> wait -> R
+  Model Control     : 9/Start -> P (reset) -> w (walk) / t (stand WBC) / i (IK) / s (sin)
+  Emergency stop    : Space / Ctrl+C / Joystick BACK
 HELP
 }
 
 if (($# == 0)); then usage; exit 0; fi
+if [[ "$1" == "model-control" || "$1" == "mc" || "$1" == "wbc" ]]; then
+    shift
+    sub="${1:-real}"
+    if (($# > 0)); then shift; fi
+    case "$sub" in
+        help|-h|--help)
+            echo "Usage: ./pi model-control <check|read-only|joystick|real|sim> [options]"
+            exit 0
+            ;;
+        sim)
+            exec bash "$repo_dir/apps/simulation/run_model.sh" "$@"
+            ;;
+        check)
+            [[ -x "$model_control_bin" ]] || { echo "Missing executable: $model_control_bin (run: ./pi build)" >&2; exit 1; }
+            exec "$model_control_bin" --check-controller --config "$model_control_config" "$@"
+            ;;
+        read-only)
+            [[ -x "$model_control_bin" ]] || { echo "Missing executable: $model_control_bin (run: ./pi build)" >&2; exit 1; }
+            exec "$model_control_bin" --read-only --config "$model_control_config" "$@"
+            ;;
+        joystick)
+            [[ -x "$model_control_bin" ]] || { echo "Missing executable: $model_control_bin (run: ./pi build)" >&2; exit 1; }
+            if (($# > 0)); then
+                exec "$model_control_bin" --check-joystick --config "$model_control_config" --joystick "$1"
+            else
+                exec "$model_control_bin" --check-joystick --config "$model_control_config"
+            fi
+            ;;
+        real|run)
+            [[ -x "$model_control_bin" ]] || { echo "Missing executable: $model_control_bin (run: ./pi build)" >&2; exit 1; }
+            exec "$model_control_bin" --config "$model_control_config" "$@"
+            ;;
+        *)
+            echo "Unknown model-control subcommand: $sub (expected: check|read-only|joystick|real|sim)" >&2
+            exit 2
+            ;;
+    esac
+fi
+
 if [[ "$1" == locomotion ]]; then
     shift
     if (($# == 0)); then usage; exit 0; fi

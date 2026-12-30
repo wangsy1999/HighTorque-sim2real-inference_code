@@ -30,6 +30,8 @@ struct JointMapConfig
     double motorToRobotVel(int rbtIdx, double dqMtr) const { return applyDirection(rbtIdx, dqMtr); }
     double motorToRobotTorque(int rbtIdx, double tauMtr) const { return applyDirection(rbtIdx, tauMtr); }
     double robotToMotorPos(int rbtIdx, double qRbt) const { return applyDirection(rbtIdx, qRbt); }
+    double robotToMotorVel(int rbtIdx, double dqRbt) const { return applyDirection(rbtIdx, dqRbt); }
+    double robotToMotorTorque(int rbtIdx, double tauRbt) const { return applyDirection(rbtIdx, tauRbt); }
 };
 
 } // namespace pi_common

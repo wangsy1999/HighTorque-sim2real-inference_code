@@ -12,10 +12,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <fstream>
 #include <limits.h>
 #include <pthread.h>
 #include <sched.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -49,8 +51,51 @@ std::string findRepoRoot(const char* argv0)
     return "";
 }
 
+namespace
+{
+
+bool hasCapIpcLock()
+{
+    std::ifstream ifs("/proc/self/status");
+    std::string line;
+    while (std::getline(ifs, line))
+    {
+        if (line.rfind("CapEff:", 0) == 0)
+        {
+            const char* p = line.c_str() + 7;
+            char* end = nullptr;
+            const unsigned long long capEff = std::strtoull(p, &end, 16);
+            if (end != p)
+            {
+                constexpr int kCapIpcLockBit = 14; // CAP_IPC_LOCK
+                return ((capEff >> kCapIpcLockBit) & 1ULL) != 0ULL;
+            }
+            break;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
 bool lockProcessMemory(std::string* noteOut)
 {
+    struct rlimit rl{};
+    if (::getrlimit(RLIMIT_MEMLOCK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY && !hasCapIpcLock())
+    {
+        constexpr rlim_t kMinSafeMemlockBytes = 512ULL * 1024ULL * 1024ULL;
+        if (rl.rlim_cur < kMinSafeMemlockBytes)
+        {
+            if (noteOut)
+            {
+                const unsigned long long mb = static_cast<unsigned long long>(rl.rlim_cur) / (1024ULL * 1024ULL);
+                *noteOut = "mlockall skipped (RLIMIT_MEMLOCK=" + std::to_string(mb) +
+                           " MB is too small for MCL_FUTURE; set memlock=unlimited or grant CAP_IPC_LOCK / run with sudo)";
+            }
+            return false;
+        }
+    }
+
     if (::mlockall(MCL_CURRENT | MCL_FUTURE) == 0)
     {
         if (noteOut) *noteOut = "mlockall(MCL_CURRENT|MCL_FUTURE) enabled";
