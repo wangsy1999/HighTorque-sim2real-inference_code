@@ -25,7 +25,7 @@ struct PolicyConfig
     double cmdLinVelScale{1.0}, cmdAngVelScale{1.0}, rbtLinPosScale{1.0}, rbtLinVelScale{1.0};
     double rbtAngVelScale{1.0}, projGravScale{1.0}, lastActionScale{1.0};
     double cmdVelXMin{0.0}, cmdVelXMax{0.0}, cmdVelYMin{0.0}, cmdVelYMax{0.0}, cmdVelYawMin{0.0}, cmdVelYawMax{0.0};
-    double clipObs{0.0}, actionScale{0.0}, standbyActionScale{0.0};
+    double clipObs{0.0}, actionScale{0.0};
     float rawActionClip{0.0f};
 
     std::vector<float> clipOutputLower, clipOutputUpper;
@@ -78,21 +78,16 @@ public:
     double currentTiltRad() const;
     bool isTiltTripped(double* tiltRadOut = nullptr) const;
 
-    PolicyStepOutput step(const InferCallback& inferFn, bool standby = false);
-
-    void computePdTorques(const double* qRbt, const double* dqRbt, const double* targetRbt,
-                          int count, double kpScale, bool dampingOnly, double effortLimit, double* outTau) const;
+    PolicyStepOutput step(const InferCallback& inferFn);
 
     const Eigen::Vector3d& projectedGravity() const { return projectedGravity_; }
-    const std::vector<float>& lastObsInput() const { return obsInput_; }
 
 private:
     void allocateBuffers();
-    void updateObservation(bool standby);
+    void updateObservation();
 
     PolicyConfig cfg_;
     Eigen::VectorXd robotJointPositions_, robotJointVelocities_, observations_, rawAction_;
-    Eigen::Quaterniond quat_{Eigen::Quaterniond::Identity()};
     Eigen::Vector3d projectedGravity_{0.0, 0.0, -1.0}, baseAngVel_{Eigen::Vector3d::Zero()}, command_{Eigen::Vector3d::Zero()};
     std::deque<Eigen::VectorXd> histObs_;
     std::vector<float> obsInput_;

@@ -20,20 +20,9 @@ inline void requestStopSignal(int)
     }
 }
 
-inline void requestStop()
-{
-    g_stopRequested.store(true);
-}
-
 inline bool stopRequested()
 {
     return g_stopRequested.load();
-}
-
-inline void resetStopFlag()
-{
-    g_stopRequested.store(false);
-    g_signalCount.store(0);
 }
 
 inline void installSignalHandlers()

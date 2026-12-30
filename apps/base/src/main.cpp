@@ -18,7 +18,6 @@
 #include <string>
 #include <thread>
 #include <unistd.h>
-#include <yaml-cpp/yaml.h>
 
 namespace
 {
@@ -63,13 +62,6 @@ struct BaseOptions
     bool enableStateReader{true};
     double readerRateHz{50.0};
 };
-
-uint16_t requirePort(const YAML::Node& parent, const char* key, const std::string& ctx)
-{
-    const int p = pi_common::requireScalar<int>(parent, key, ctx);
-    if (p < 1 || p > 65535) throw std::runtime_error("Invalid UDP port '" + std::string(key) + "' in " + ctx);
-    return static_cast<uint16_t>(p);
-}
 
 int parseArgs(int argc, char** argv, BaseOptions& opts)
 {
@@ -120,25 +112,21 @@ int parseArgs(int argc, char** argv, BaseOptions& opts)
         const std::string root = pi_common::findRepoRoot(argc > 0 ? argv[0] : nullptr);
         if (!root.empty()) opts.configFile = root + "/apps/locomotion/config/pi_locomotion.json";
     }
-    if (opts.configFile.empty())
-        throw std::runtime_error("Config path is empty (pass --config <json>)");
 
-    const YAML::Node root = YAML::LoadFile(opts.configFile);
-    const YAML::Node hw = pi_common::requireNode(root, "hardware", opts.configFile);
-    const YAML::Node rt = pi_common::requireNode(root, "runtime", opts.configFile);
+    const auto r = pi_common::ConfigReader::fromFile(opts.configFile);
+    const auto hw = r.sub("hardware");
+    const auto rt = r.sub("runtime");
 
-    if (opts.robotParamFile.empty())
-        opts.robotParamFile = pi_common::resolveRelativePath(
-            opts.configFile, pi_common::requireScalar<std::string>(hw, "robot_param_path", opts.configFile));
-    if (opts.canIface.empty()) opts.canIface = pi_common::requireScalar<std::string>(hw, "can_iface", opts.configFile);
-    if (opts.oledPort.empty()) opts.oledPort = pi_common::requireScalar<std::string>(hw, "oled_port", opts.configFile);
-    if (opts.imuPort.empty())  opts.imuPort  = pi_common::requireScalar<std::string>(hw, "imu_port", opts.configFile);
-    if (opts.imuBaud == 0)     opts.imuBaud  = pi_common::requireScalar<uint32_t>(hw, "imu_baud", opts.configFile);
+    if (opts.robotParamFile.empty()) opts.robotParamFile = hw.relPath("robot_param_path");
+    if (opts.canIface.empty())       hw.read("can_iface", opts.canIface);
+    if (opts.oledPort.empty())       hw.read("oled_port", opts.oledPort);
+    if (opts.imuPort.empty())        hw.read("imu_port", opts.imuPort);
+    if (opts.imuBaud == 0)           hw.read("imu_baud", opts.imuBaud);
 
-    if (opts.monitorHost.empty()) opts.monitorHost = pi_common::requireScalar<std::string>(rt, "monitor_host", opts.configFile);
-    if (opts.monitorPort == 0)    opts.monitorPort = requirePort(rt, "monitor_port", opts.configFile);
-    if (opts.imuUdpPort == 0)     opts.imuUdpPort  = requirePort(rt, "imu_udp_port", opts.configFile);
-    if (opts.busCtrlPort == 0)    opts.busCtrlPort = requirePort(rt, "bus_ctrl_port", opts.configFile);
+    if (opts.monitorHost.empty()) rt.read("monitor_host", opts.monitorHost);
+    if (opts.monitorPort == 0)    rt.readPort("monitor_port", opts.monitorPort);
+    if (opts.imuUdpPort == 0)     rt.readPort("imu_udp_port", opts.imuUdpPort);
+    if (opts.busCtrlPort == 0)    rt.readPort("bus_ctrl_port", opts.busCtrlPort);
 
     return 0;
 }

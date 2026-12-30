@@ -1,4 +1,5 @@
 #include "pi_common/motor_servo.h"
+#include "pi_common/control_safety.h"
 #include "pi_common/loop_scheduler.h"
 #include "pi_common/sys_utils.h"
 
@@ -55,16 +56,11 @@ bool MotorServo::start(const MotorServoConfig& cfg, std::atomic<bool>* externalQ
 
     const int maxAttempts = std::max(1, static_cast<int>(cfg_.startupTimeout * 100.0));
     bool allValid = false;
+    std::vector<double> initQ(n, 0.0), initDq(n, 0.0), initTau(n, 0.0);
     for (int a = 0; a < maxAttempts && !(externalQuit_ && externalQuit_->load()); ++a)
     {
         rb_->sendGetMotorStateCmd();
-        allValid = true;
-        for (int i = 0; i < cfg_.jointMap.numJoints; ++i)
-        {
-            const auto ms = rb_->motor(static_cast<size_t>(cfg_.jointMap.mapIndex[static_cast<size_t>(i)]))->getState();
-            if (!std::isfinite(ms.position) || std::abs(ms.position) > 900.0f) { allValid = false; break; }
-        }
-        if (allValid) break;
+        if (readMappedMotorStates(*rb_, cfg_.jointMap, initQ, initDq, initTau)) { allValid = true; break; }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     if (!allValid)
@@ -76,17 +72,9 @@ bool MotorServo::start(const MotorServoConfig& cfg, std::atomic<bool>* externalQ
 
     {
         std::lock_guard<std::mutex> lk(stateMutex_);
-        latestState_.q.assign(n, 0.0);
-        latestState_.dq.assign(n, 0.0);
-        latestState_.tau.assign(n, 0.0);
-        for (int i = 0; i < cfg_.jointMap.numJoints; ++i)
-        {
-            const size_t idx = static_cast<size_t>(i);
-            const auto ms = rb_->motor(static_cast<size_t>(cfg_.jointMap.mapIndex[idx]))->getState();
-            latestState_.q[idx] = cfg_.jointMap.motorToRobotPos(i, ms.position);
-            latestState_.dq[idx] = cfg_.jointMap.motorToRobotVel(i, ms.velocity);
-            latestState_.tau[idx] = cfg_.jointMap.motorToRobotTorque(i, ms.torque);
-        }
+        latestState_.q = std::move(initQ);
+        latestState_.dq = std::move(initDq);
+        latestState_.tau = std::move(initTau);
         latestState_.timestampSec = monotonicNowSec();
         latestState_.received = true;
     }
@@ -186,15 +174,7 @@ void MotorServo::pdControlLoop()
         bool fault = false;
         {
             std::lock_guard<std::mutex> lk(stateMutex_);
-            for (int i = 0; i < n; ++i)
-            {
-                const size_t idx = static_cast<size_t>(i);
-                const auto ms = rb_->motor(static_cast<size_t>(cfg_.jointMap.mapIndex[idx]))->getState();
-                if (ms.fault != 0) fault = true;
-                latestState_.q[idx] = cfg_.jointMap.motorToRobotPos(i, ms.position);
-                latestState_.dq[idx] = cfg_.jointMap.motorToRobotVel(i, ms.velocity);
-                latestState_.tau[idx] = cfg_.jointMap.motorToRobotTorque(i, ms.torque);
-            }
+            readMappedMotorStates(*rb_, cfg_.jointMap, latestState_.q, latestState_.dq, latestState_.tau, &fault);
             latestState_.timestampSec = monotonicNowSec();
             latestState_.received = true;
         }
@@ -203,7 +183,7 @@ void MotorServo::pdControlLoop()
         if (mode == Mode::Active)
         {
             const bool tiltTrip = cfg_.tiltProtectEnable && projGzFn_ &&
-                                  (std::acos(std::clamp(-projGzFn_(), -1.0, 1.0)) > cfg_.maxTiltRad);
+                                  (tiltFromProjectedGravityZ(projGzFn_()) > cfg_.maxTiltRad);
             if ((cfg_.faultProtectEnable && fault) || tiltTrip)
             {
                 enterDamping(0.3);

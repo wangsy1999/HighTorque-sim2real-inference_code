@@ -764,7 +764,7 @@ def main():
             if core.state == PolicyCoreBinding.STATE_RUNNING:
                 vel_samples.append((float(base_vel_world[0]), float(base_vel_world[1]), float(ang_vel[2])))
 
-            # 2) 500 Hz PD inner loop calling C++ PolicyCore::computePdTorques
+            # 2) 500 Hz software MIT PD inner loop (emulates on-motor firmware PD in MuJoCo)
             tau = np.zeros(core.num_actions, dtype=np.float64)
             step_peak_tau = 0.0
             for _ in range(pd_per_rl):
@@ -773,13 +773,11 @@ def main():
                     kp_scale = 1.0
                     if kp_ramp_start is not None:
                         kp_scale = max(0.0, min(1.0, (float(data.time) - kp_ramp_start) / kp_ramp_dur))
-                    tau = core.compute_pd(
-                        q, dq, target_pos, kp_scale=kp_scale, damping_only=False, effort_limit=args.effort_limit
-                    )
+                    tau = (core.kp * kp_scale) * (np.clip(target_pos, -3.14, 3.14) - q) - core.kd * dq
                 else:
-                    tau = core.compute_pd(
-                        q, dq, target_pos, kp_scale=0.0, damping_only=True, effort_limit=args.effort_limit
-                    )
+                    tau = -core.protect_kd * dq
+                if args.effort_limit > 0.0:
+                    tau = np.clip(tau, -args.effort_limit, args.effort_limit)
                 peak = float(np.max(np.abs(tau)))
                 step_peak_tau = max(step_peak_tau, peak)
                 max_torque_seen = max(max_torque_seen, peak)

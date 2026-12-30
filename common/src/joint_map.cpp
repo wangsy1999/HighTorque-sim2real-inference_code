@@ -3,24 +3,22 @@
 #include "pi_common/control_safety.h"
 
 #include <stdexcept>
-#include <yaml-cpp/yaml.h>
 
 namespace pi_common
 {
 
 JointMapConfig JointMapConfig::loadFromConfig(const std::string& path)
 {
-    if (path.empty()) throw std::runtime_error("Config path is empty");
-    const YAML::Node root = YAML::LoadFile(path);
+    const auto r = ConfigReader::fromFile(path);
 
     JointMapConfig cfg;
-    cfg.numJoints = requireScalar<int>(root, "num_actions", path);
+    r.read("num_actions", cfg.numJoints);
     if (cfg.numJoints <= 0) throw std::runtime_error("num_actions must be positive in " + path);
 
     const size_t n = static_cast<size_t>(cfg.numJoints);
-    const YAML::Node hw = requireNode(root, "hardware", path);
-    cfg.mapIndex       = requireVec<int>(hw, "map_index", n, path);
-    cfg.motorDirection = requireVec<int>(hw, "motor_direction", n, path);
+    const auto hw = r.sub("hardware");
+    hw.readVec("map_index", cfg.mapIndex, n);
+    hw.readVec("motor_direction", cfg.motorDirection, n);
     cfg.validate();
     return cfg;
 }

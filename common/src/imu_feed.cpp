@@ -1,4 +1,5 @@
 #include "pi_common/imu_feed.h"
+#include "pi_common/control_safety.h"
 #include "pi_common/sys_utils.h"
 
 #include <cmath>
@@ -15,15 +16,7 @@ bool ImuFeed::ingestSample(const hightorque_hw::ImuSample& s)
     }
 
     double pgx = 0.0, pgy = 0.0, pgz = -1.0;
-    const double n2 = s.qw * s.qw + s.qx * s.qx + s.qy * s.qy + s.qz * s.qz;
-    if (n2 > 1e-12)
-    {
-        const double inv = 1.0 / std::sqrt(n2);
-        const double w = s.qw * inv, x = s.qx * inv, y = s.qy * inv, z = s.qz * inv;
-        pgx = 2.0 * (w * y - x * z);
-        pgy = -2.0 * (w * x + y * z);
-        pgz = 2.0 * (x * x + y * y) - 1.0;
-    }
+    projectedGravityFromQuat(s.qw, s.qx, s.qy, s.qz, pgx, pgy, pgz);
 
     std::lock_guard<std::mutex> lk(mutex_);
     latest_ = {true, monotonicNowSec(), s.qw, s.qx, s.qy, s.qz, s.gxRadS, s.gyRadS, s.gzRadS, pgx, pgy, pgz};

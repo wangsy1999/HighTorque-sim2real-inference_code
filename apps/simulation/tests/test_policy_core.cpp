@@ -42,15 +42,16 @@ int main(int argc, char** argv)
 
     PolicyCore core(cfg);
 
-    // 1. Fail-fast when inference callback fails or produces NaN
+    // 1. Fail-fast when inference callback is null, fails, or produces NaN
     {
+        CHECK(!core.step(nullptr).ok, "step fails fast when inferFn is null");
         auto failInfer = [](const float*, int, float*, int) { return false; };
-        CHECK(!core.step(failInfer, false).ok, "step fails fast when inferFn returns false");
+        CHECK(!core.step(failInfer).ok, "step fails fast when inferFn returns false");
         auto nanInfer = [](const float*, int, float* out, int n) {
             for (int i = 0; i < n; ++i) out[i] = NAN;
             return true;
         };
-        CHECK(!core.step(nanInfer, false).ok, "step fails fast when inferFn outputs NaN");
+        CHECK(!core.step(nanInfer).ok, "step fails fast when inferFn outputs NaN");
         core.resetHistory();
     }
 
@@ -76,7 +77,7 @@ int main(int argc, char** argv)
         for (int i = 0; i < actSize; ++i) rawOut[i] = static_cast<float>(i + 1) * 0.1f;
         return true;
     };
-    const auto runRes = core.step(dummyInfer, false);
+    const auto runRes = core.step(dummyInfer);
     CHECK(runRes.ok && capturedObs.size() == 235, "RUNNING step valid with 235-dim obs");
     for (int t = 0; t < 5; ++t)
     {
@@ -93,7 +94,7 @@ int main(int argc, char** argv)
     ht_policy_handle_t h = ht_policy_create(cfgPath.c_str());
     CHECK(h != nullptr && ht_policy_num_actions(h) == 12 && ht_policy_obs_dim(h) == 235, "C ABI create");
 
-    double qInit[12], dqInit[12] = {0}, tgtOut[12] = {0}, tau[12] = {0};
+    double qInit[12], dqInit[12] = {0}, tgtOut[12] = {0};
     for (int i = 0; i < 12; ++i) qInit[i] = 0.2;
     ht_policy_set_sensor(h, qInit, dqInit, 12, 1, 0, 0, 0, 0, 0, 0);
     const double dur = ht_policy_begin_reset(h, 10.0);
@@ -112,10 +113,6 @@ int main(int argc, char** argv)
     CHECK(ht_policy_get_cmd_limits(h, cmdLim) == 6, "C ABI get_cmd_limits");
     CHECK_NEAR(cmdLim[0], -0.30, 1e-6, "cmdLim vx_min");
     CHECK_NEAR(cmdLim[1], 0.60, 1e-6, "cmdLim vx_max");
-
-    double q0[12] = {0}, tgt[12] = {0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-    ht_policy_compute_pd(h, q0, dqInit, tgt, 12, 1.0, 0, 21.0, tau);
-    CHECK_NEAR(tau[0], 50.0 * 0.1, 1e-6, "C ABI PD torque");
     ht_policy_destroy(h);
 
     std::printf("ALL PolicyCore C++ & C ABI tests PASSED!\n");

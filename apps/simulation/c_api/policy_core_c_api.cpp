@@ -3,7 +3,6 @@
 #include "pi_locomotion_policy.h"
 
 #include <algorithm>
-#include <cstring>
 #include <string>
 #include <vector>
 
@@ -49,8 +48,6 @@ void ht_policy_destroy(ht_policy_handle_t handle) { delete asImpl(handle); }
 
 int ht_policy_num_actions(ht_policy_handle_t h)  { auto* p = asImpl(h); return p ? p->core.config().numActions : 0; }
 int ht_policy_obs_dim(ht_policy_handle_t h)      { auto* p = asImpl(h); return p ? p->core.config().totalObsDim() : 0; }
-double ht_policy_dt(ht_policy_handle_t h)        { auto* p = asImpl(h); return p ? p->core.config().dt : 0.0; }
-int ht_policy_decimation(ht_policy_handle_t h)   { auto* p = asImpl(h); return p ? p->core.config().decimation : 0; }
 double ht_policy_rl_freq(ht_policy_handle_t h)   { auto* p = asImpl(h); return p ? p->core.config().rlCtrlFreq : 0.0; }
 double ht_policy_pd_freq(ht_policy_handle_t h)   { auto* p = asImpl(h); return p ? p->core.config().pdCtrlFreq : 0.0; }
 double ht_policy_protect_kd(ht_policy_handle_t h){ auto* p = asImpl(h); return p ? p->core.config().protectKd : 0.0; }
@@ -114,11 +111,6 @@ void ht_policy_set_sensor(ht_policy_handle_t h, const double* q, const double* d
 void ht_policy_set_command(ht_policy_handle_t h, double vx, double vy, double dyaw)
 {
     if (auto* p = asImpl(h)) p->core.setCommand(vx, vy, dyaw);
-}
-
-void ht_policy_clear_command(ht_policy_handle_t h)
-{
-    if (auto* p = asImpl(h)) p->core.clearCommand();
 }
 
 double ht_policy_begin_reset(ht_policy_handle_t h, double now_sec)
@@ -207,7 +199,12 @@ int ht_policy_step(ht_policy_handle_t h, double now_sec, ht_infer_callback_t inf
             }
         }
     }
-    else if (p->state == pi_locomotion::PolicyState::STANDBY || p->state == pi_locomotion::PolicyState::RUNNING)
+    else if (p->state == pi_locomotion::PolicyState::STANDBY)
+    {
+        target = p->standingPose;
+        hasTarget = 1;
+    }
+    else if (p->state == pi_locomotion::PolicyState::RUNNING)
     {
         pi_locomotion::PolicyCore::InferCallback cb;
         if (infer_cb)
@@ -216,7 +213,7 @@ int ht_policy_step(ht_policy_handle_t h, double now_sec, ht_infer_callback_t inf
                 return infer_cb(obs, os, out, as, user_data) != 0;
             };
         }
-        const auto out = p->core.step(cb, p->state == pi_locomotion::PolicyState::STANDBY);
+        const auto out = p->core.step(cb);
         if (!out.ok) rc = -2;
         else { target = out.targetRbtPos; hasTarget = 1; }
     }
@@ -230,33 +227,6 @@ int ht_policy_step(ht_policy_handle_t h, double now_sec, ht_infer_callback_t inf
         for (int i = 0; i < n; ++i) target_out[i] = target[static_cast<size_t>(i)];
     }
     return rc;
-}
-
-void ht_policy_compute_pd(ht_policy_handle_t h, const double* q, const double* dq, const double* tgt,
-                          int count, double kp_scale, int damping_only, double effort_limit, double* tau_out)
-{
-    auto* p = asImpl(h);
-    if (!p || !q || !dq || !tgt || !tau_out || count <= 0) return;
-    p->core.computePdTorques(q, dq, tgt, count, kp_scale, damping_only != 0, effort_limit, tau_out);
-}
-
-int ht_policy_get_projected_gravity(ht_policy_handle_t h, double* g_out3)
-{
-    auto* p = asImpl(h);
-    if (!p || !g_out3) return 0;
-    const auto& g = p->core.projectedGravity();
-    g_out3[0] = g[0]; g_out3[1] = g[1]; g_out3[2] = g[2];
-    return 1;
-}
-
-int ht_policy_get_last_obs(ht_policy_handle_t h, float* obs_out, int max_count)
-{
-    auto* p = asImpl(h);
-    if (!p || !obs_out || max_count <= 0) return 0;
-    const auto& obs = p->core.lastObsInput();
-    const int n = std::min(max_count, static_cast<int>(obs.size()));
-    if (n > 0) std::memcpy(obs_out, obs.data(), static_cast<size_t>(n) * sizeof(float));
-    return n;
 }
 
 } // extern "C"

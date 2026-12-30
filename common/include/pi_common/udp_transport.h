@@ -8,11 +8,6 @@
 namespace pi_common
 {
 
-constexpr uint16_t kDefaultMonitorUdpPort = 19870;
-constexpr uint16_t kDefaultCmdUdpPort     = 19871;
-constexpr uint16_t kDefaultImuUdpPort     = 19872;
-constexpr uint16_t kDefaultBusCtrlUdpPort = 19873;
-
 class UdpSender
 {
 public:

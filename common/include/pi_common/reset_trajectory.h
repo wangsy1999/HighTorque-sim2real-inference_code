@@ -9,7 +9,6 @@ struct ResetPlanInfo
 {
     double durationSec{0.0};
     int maxDeltaIdx{0};
-    double maxDeltaRad{0.0};
 };
 
 struct ResetEvalResult
@@ -35,8 +34,6 @@ public:
     ResetEvalResult evaluate(double nowSec) const;
 
     const std::vector<double>& startPos() const { return startPos_; }
-    const std::vector<double>& targetPos() const { return targetPos_; }
-    double effectiveDuration() const { return effectiveDurationSec_; }
 
 private:
     double startTimeSec_{0.0};

@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
-#include <yaml-cpp/yaml.h>
 
 namespace pi_locomotion
 {
@@ -14,19 +13,68 @@ namespace pi_locomotion
 namespace
 {
 
-void requireRangePair(const YAML::Node& parent, const char* key, double& lo, double& hi, const std::string& ctx)
+using pi_common::ConfigReader;
+
+void loadCommandsAndActions(const ConfigReader& r, PolicyConfig& cfg, size_t n)
 {
-    const auto r = pi_common::requireVec<double>(parent, key, 2, ctx);
-    if (r[0] > r[1]) throw std::runtime_error("Reversed range '" + std::string(key) + "' in " + ctx);
-    lo = r[0];
-    hi = r[1];
+    const auto ranges = r.sub("commands").sub("base_velocity").sub("ranges");
+    ranges.readRange("lin_vel_x", cfg.cmdVelXMin, cfg.cmdVelXMax);
+    ranges.readRange("lin_vel_y", cfg.cmdVelYMin, cfg.cmdVelYMax);
+    ranges.readRange("ang_vel_z", cfg.cmdVelYawMin, cfg.cmdVelYawMax);
+
+    const auto act = r.sub("actions").sub("JointPositionAction");
+    act.read("scale", cfg.actionScale);
+    act.read("raw_clip", cfg.rawActionClip);
+    act.readVec("clip_output_lower", cfg.clipOutputLower, n);
+    act.readVec("clip_output_upper", cfg.clipOutputUpper, n);
 }
 
-uint16_t requirePort(const YAML::Node& parent, const char* key, const std::string& ctx)
+void loadObservations(const ConfigReader& obs, PolicyConfig& cfg)
 {
-    const int p = pi_common::requireScalar<int>(parent, key, ctx);
-    if (p < 1 || p > 65535) throw std::runtime_error("Invalid UDP port '" + std::string(key) + "' in " + ctx);
-    return static_cast<uint16_t>(p);
+    obs.read("clip", cfg.clipObs);
+    obs.read("history_length", cfg.frameStack);
+    obs.sub("base_ang_vel").read("scale", cfg.rbtAngVelScale);
+    obs.sub("projected_gravity").read("scale", cfg.projGravScale);
+    obs.sub("joint_pos_rel").read("scale", cfg.rbtLinPosScale);
+    obs.sub("joint_vel_rel").read("scale", cfg.rbtLinVelScale);
+    obs.sub("last_action").read("scale", cfg.lastActionScale);
+    const auto vc = obs.sub("velocity_commands");
+    vc.read("lin_scale", cfg.cmdLinVelScale);
+    vc.read("ang_scale", cfg.cmdAngVelScale);
+    const auto gp = obs.sub("gait_phase");
+    gp.read("enabled", cfg.useGaitPhase);
+    gp.read("period", cfg.cycleTime);
+}
+
+void loadHardware(const ConfigReader& hw, PolicyConfig& cfg, size_t n)
+{
+    cfg.robotParamPath = hw.relPath("robot_param_path");
+    hw.read("joy_device", cfg.joyDevice);
+    hw.readVec("map_index", cfg.mapIndex, n);
+    hw.readVec("motor_direction", cfg.motorDirection, n);
+    hw.read("max_reset_speed", cfg.maxResetSpeed);
+    hw.read("stop_kd", cfg.protectKd);
+    hw.read("tilt_protect_enable", cfg.tiltProtectEnable);
+    hw.read("max_tilt_rad", cfg.maxTiltRad);
+    hw.read("fault_protect_enable", cfg.faultProtectEnable);
+    hw.read("startup_timeout_s", cfg.startupTimeout);
+    cfg.stateTimeout = hw.get<double>("state_timeout_ms") * 1e-3;
+}
+
+void loadRuntime(const ConfigReader& rt, PolicyConfig& cfg)
+{
+    rt.read("dry_run", cfg.dryRun);
+    rt.read("allow_real_output", cfg.allowRealOutput);
+    rt.read("auto_dry_run", cfg.autoDryRun);
+    rt.read("enable_keyboard", cfg.enableKeyboard);
+    rt.read("enable_joystick", cfg.enableJoystick);
+    rt.read("joy_vel_enable", cfg.joyVelEnable);
+    rt.read("publish_rbt_state", cfg.publishRbtState);
+    rt.read("monitor_host", cfg.monitorHost);
+    rt.readPort("monitor_port", cfg.monitorPort);
+    rt.readPort("cmd_port", cfg.cmdPort);
+    rt.readPort("imu_udp_port", cfg.imuUdpPort);
+    rt.readPort("bus_ctrl_port", cfg.busCtrlPort);
 }
 
 } // namespace
@@ -45,83 +93,32 @@ const char* policyStateToString(PolicyState s)
 
 PolicyConfig PolicyConfig::loadFromFile(const std::string& path)
 {
-    if (path.empty()) throw std::runtime_error("Policy config path is empty (pass --config <json>)");
-    const YAML::Node root = YAML::LoadFile(path);
+    const auto r = ConfigReader::fromFile(path);
 
     PolicyConfig cfg;
-    cfg.numActions = pi_common::requireScalar<int>(root, "num_actions", path);
+    r.read("num_actions", cfg.numActions);
     if (cfg.numActions <= 0) throw std::runtime_error("num_actions must be positive in " + path);
     const size_t n = static_cast<size_t>(cfg.numActions);
 
-    cfg.resetDuration   = pi_common::requireScalar<double>(root, "reset_seconds", path);
-    cfg.dt              = pi_common::requireScalar<double>(root, "sim_dt", path);
-    cfg.decimation      = pi_common::requireScalar<int>(root, "decimation", path);
-    cfg.pdCtrlFreq      = pi_common::requireScalar<double>(root, "pd_ctrl_freq", path);
-    cfg.historyOrder    = pi_common::requireScalar<std::string>(root, "history_order", path);
-    cfg.historyBackfill = pi_common::requireScalar<bool>(root, "history_backfill", path);
-    cfg.policyPath      = pi_common::resolveRelativePath(path, pi_common::requireScalar<std::string>(root, "policy_path", path));
+    r.read("reset_seconds", cfg.resetDuration);
+    r.read("sim_dt", cfg.dt);
+    r.read("decimation", cfg.decimation);
+    r.read("pd_ctrl_freq", cfg.pdCtrlFreq);
+    r.read("history_order", cfg.historyOrder);
+    r.read("history_backfill", cfg.historyBackfill);
+    cfg.policyPath = r.relPath("policy_path");
 
-    cfg.jointNames     = pi_common::requireVec<std::string>(root, "joint_names", n, path);
-    cfg.policyToRbtMap = pi_common::requireVec<int>(root, "joint_ids_map", n, path);
-    cfg.jointDirection = pi_common::requireVec<int>(root, "joint_direction", n, path);
-    cfg.defaultDofPos  = pi_common::requireVec<double>(root, "default_joint_pos", n, path);
-    cfg.kp             = pi_common::requireVec<double>(root, "stiffness", n, path);
-    cfg.kd             = pi_common::requireVec<double>(root, "damping", n, path);
+    r.readVec("joint_names", cfg.jointNames, n);
+    r.readVec("joint_ids_map", cfg.policyToRbtMap, n);
+    r.readVec("joint_direction", cfg.jointDirection, n);
+    r.readVec("default_joint_pos", cfg.defaultDofPos, n);
+    r.readVec("stiffness", cfg.kp, n);
+    r.readVec("damping", cfg.kd, n);
 
-    const YAML::Node ranges = pi_common::requireNode(
-        pi_common::requireNode(pi_common::requireNode(root, "commands", path), "base_velocity", path), "ranges", path);
-    requireRangePair(ranges, "lin_vel_x", cfg.cmdVelXMin, cfg.cmdVelXMax, path);
-    requireRangePair(ranges, "lin_vel_y", cfg.cmdVelYMin, cfg.cmdVelYMax, path);
-    requireRangePair(ranges, "ang_vel_z", cfg.cmdVelYawMin, cfg.cmdVelYawMax, path);
-
-    const YAML::Node act = pi_common::requireNode(pi_common::requireNode(root, "actions", path), "JointPositionAction", path);
-    cfg.actionScale        = pi_common::requireScalar<double>(act, "scale", path);
-    cfg.standbyActionScale = pi_common::requireScalar<double>(act, "standby_scale", path);
-    cfg.rawActionClip      = pi_common::requireScalar<float>(act, "raw_clip", path);
-    cfg.clipOutputLower    = pi_common::requireVec<float>(act, "clip_output_lower", n, path);
-    cfg.clipOutputUpper    = pi_common::requireVec<float>(act, "clip_output_upper", n, path);
-
-    const YAML::Node obs = pi_common::requireNode(root, "observations", path);
-    cfg.clipObs         = pi_common::requireScalar<double>(obs, "clip", path);
-    cfg.frameStack      = pi_common::requireScalar<int>(obs, "history_length", path);
-    cfg.rbtAngVelScale  = pi_common::requireScalar<double>(pi_common::requireNode(obs, "base_ang_vel", path), "scale", path);
-    cfg.projGravScale   = pi_common::requireScalar<double>(pi_common::requireNode(obs, "projected_gravity", path), "scale", path);
-    cfg.rbtLinPosScale  = pi_common::requireScalar<double>(pi_common::requireNode(obs, "joint_pos_rel", path), "scale", path);
-    cfg.rbtLinVelScale  = pi_common::requireScalar<double>(pi_common::requireNode(obs, "joint_vel_rel", path), "scale", path);
-    cfg.lastActionScale = pi_common::requireScalar<double>(pi_common::requireNode(obs, "last_action", path), "scale", path);
-    const YAML::Node vc = pi_common::requireNode(obs, "velocity_commands", path);
-    cfg.cmdLinVelScale  = pi_common::requireScalar<double>(vc, "lin_scale", path);
-    cfg.cmdAngVelScale  = pi_common::requireScalar<double>(vc, "ang_scale", path);
-    const YAML::Node gp = pi_common::requireNode(obs, "gait_phase", path);
-    cfg.useGaitPhase    = pi_common::requireScalar<bool>(gp, "enabled", path);
-    cfg.cycleTime       = pi_common::requireScalar<double>(gp, "period", path);
-
-    const YAML::Node hw = pi_common::requireNode(root, "hardware", path);
-    cfg.robotParamPath     = pi_common::resolveRelativePath(path, pi_common::requireScalar<std::string>(hw, "robot_param_path", path));
-    cfg.joyDevice          = pi_common::requireScalar<std::string>(hw, "joy_device", path);
-    cfg.mapIndex           = pi_common::requireVec<int>(hw, "map_index", n, path);
-    cfg.motorDirection     = pi_common::requireVec<int>(hw, "motor_direction", n, path);
-    cfg.maxResetSpeed      = pi_common::requireScalar<double>(hw, "max_reset_speed", path);
-    cfg.protectKd          = pi_common::requireScalar<double>(hw, "stop_kd", path);
-    cfg.tiltProtectEnable  = pi_common::requireScalar<bool>(hw, "tilt_protect_enable", path);
-    cfg.maxTiltRad         = pi_common::requireScalar<double>(hw, "max_tilt_rad", path);
-    cfg.faultProtectEnable = pi_common::requireScalar<bool>(hw, "fault_protect_enable", path);
-    cfg.startupTimeout     = pi_common::requireScalar<double>(hw, "startup_timeout_s", path);
-    cfg.stateTimeout       = pi_common::requireScalar<double>(hw, "state_timeout_ms", path) * 1e-3;
-
-    const YAML::Node rt = pi_common::requireNode(root, "runtime", path);
-    cfg.dryRun          = pi_common::requireScalar<bool>(rt, "dry_run", path);
-    cfg.allowRealOutput = pi_common::requireScalar<bool>(rt, "allow_real_output", path);
-    cfg.autoDryRun      = pi_common::requireScalar<bool>(rt, "auto_dry_run", path);
-    cfg.enableKeyboard  = pi_common::requireScalar<bool>(rt, "enable_keyboard", path);
-    cfg.enableJoystick  = pi_common::requireScalar<bool>(rt, "enable_joystick", path);
-    cfg.joyVelEnable    = pi_common::requireScalar<bool>(rt, "joy_vel_enable", path);
-    cfg.publishRbtState = pi_common::requireScalar<bool>(rt, "publish_rbt_state", path);
-    cfg.monitorHost     = pi_common::requireScalar<std::string>(rt, "monitor_host", path);
-    cfg.monitorPort     = requirePort(rt, "monitor_port", path);
-    cfg.cmdPort         = requirePort(rt, "cmd_port", path);
-    cfg.imuUdpPort      = requirePort(rt, "imu_udp_port", path);
-    cfg.busCtrlPort     = requirePort(rt, "bus_ctrl_port", path);
+    loadCommandsAndActions(r, cfg, n);
+    loadObservations(r.sub("observations"), cfg);
+    loadHardware(r.sub("hardware"), cfg, n);
+    loadRuntime(r.sub("runtime"), cfg);
 
     cfg.rlCtrlFreq = 1.0 / (cfg.dt * static_cast<double>(cfg.decimation));
     cfg.obsTermDims = {3, 3, 3, cfg.numActions, cfg.numActions, cfg.numActions};
@@ -192,7 +189,6 @@ void PolicyCore::allocateBuffers()
     robotJointVelocities_ = Eigen::VectorXd::Zero(n);
     rawAction_ = Eigen::VectorXd::Zero(n);
     observations_ = Eigen::VectorXd::Zero(cfg_.numSingleObs);
-    quat_ = Eigen::Quaterniond::Identity();
     projectedGravity_ = Eigen::Vector3d(0.0, 0.0, -1.0);
     baseAngVel_.setZero();
     command_.setZero();
@@ -227,10 +223,8 @@ void PolicyCore::updateImu(double qw, double qx, double qy, double qz, double wx
 {
     if (!std::isfinite(qw) || !std::isfinite(qx) || !std::isfinite(qy) || !std::isfinite(qz) ||
         !std::isfinite(wx) || !std::isfinite(wy) || !std::isfinite(wz)) return;
-    quat_ = Eigen::Quaterniond(qw, qx, qy, qz);
-    projectedGravity_ = (quat_.squaredNorm() > 1e-12)
-                            ? (quat_.normalized().conjugate() * Eigen::Vector3d(0.0, 0.0, -1.0))
-                            : Eigen::Vector3d(0.0, 0.0, -1.0);
+    pi_common::projectedGravityFromQuat(qw, qx, qy, qz,
+                                        projectedGravity_[0], projectedGravity_[1], projectedGravity_[2]);
     baseAngVel_ << wx, wy, wz;
 }
 
@@ -242,7 +236,7 @@ void PolicyCore::setCommand(double vx, double vy, double dyaw)
     command_[2] = std::clamp(dyaw, cfg_.cmdVelYawMin, cfg_.cmdVelYawMax);
 }
 
-double PolicyCore::currentTiltRad() const { return std::acos(std::clamp(-projectedGravity_.z(), -1.0, 1.0)); }
+double PolicyCore::currentTiltRad() const { return pi_common::tiltFromProjectedGravityZ(projectedGravity_.z()); }
 
 bool PolicyCore::isTiltTripped(double* tiltOut) const
 {
@@ -251,14 +245,13 @@ bool PolicyCore::isTiltTripped(double* tiltOut) const
     return cfg_.tiltProtectEnable && (t > cfg_.maxTiltRad);
 }
 
-void PolicyCore::updateObservation(bool standby)
+void PolicyCore::updateObservation()
 {
-    observations_.setZero();
     observations_.segment(0, 3) = baseAngVel_ * cfg_.rbtAngVelScale;
     observations_.segment(3, 3) = projectedGravity_ * cfg_.projGravScale;
-    observations_[6] = standby ? 0.0 : command_[0] * cfg_.cmdLinVelScale;
-    observations_[7] = standby ? 0.0 : command_[1] * cfg_.cmdLinVelScale;
-    observations_[8] = standby ? 0.0 : command_[2] * cfg_.cmdAngVelScale;
+    observations_[6] = command_[0] * cfg_.cmdLinVelScale;
+    observations_[7] = command_[1] * cfg_.cmdLinVelScale;
+    observations_[8] = command_[2] * cfg_.cmdAngVelScale;
 
     for (int i = 0; i < cfg_.numActions; ++i)
     {
@@ -272,13 +265,10 @@ void PolicyCore::updateObservation(bool standby)
     if (cfg_.useGaitPhase)
     {
         const int off = 9 + 3 * cfg_.numActions;
-        observations_[off]     = standby ? 0.0 : std::sin(2.0 * M_PI * step_);
-        observations_[off + 1] = standby ? 1.0 : std::cos(2.0 * M_PI * step_);
-        if (!standby)
-        {
-            step_ += (1.0 / cfg_.rlCtrlFreq) / cfg_.cycleTime;
-            if (step_ >= 1.0) step_ -= std::floor(step_);
-        }
+        observations_[off]     = std::sin(2.0 * M_PI * step_);
+        observations_[off + 1] = std::cos(2.0 * M_PI * step_);
+        step_ += (1.0 / cfg_.rlCtrlFreq) / cfg_.cycleTime;
+        if (step_ >= 1.0) step_ -= std::floor(step_);
     }
     if (cfg_.clipObs > 0.0) observations_ = observations_.cwiseMax(-cfg_.clipObs).cwiseMin(cfg_.clipObs);
 
@@ -286,58 +276,30 @@ void PolicyCore::updateObservation(bool standby)
     pi_common::packObservationHistory(histObs_, cfg_.obsTermDims, cfg_.historyOrder == "term", obsInput_);
 }
 
-PolicyStepOutput PolicyCore::step(const InferCallback& inferFn, bool standby)
+PolicyStepOutput PolicyCore::step(const InferCallback& inferFn)
 {
-    if (standby && cfg_.standbyActionScale <= 0.0)
-    {
-        rawAction_.setZero();
-        updateObservation(true);
-        return {true, standingPose()};
-    }
+    if (!inferFn) return {false, {}};
+    updateObservation();
 
-    updateObservation(standby);
-    if (inferFn)
+    std::vector<float> rawOut(static_cast<size_t>(cfg_.numActions), 0.0f);
+    if (!inferFn(obsInput_.data(), static_cast<int>(obsInput_.size()), rawOut.data(), cfg_.numActions) ||
+        !std::all_of(rawOut.begin(), rawOut.end(), [](float v) { return std::isfinite(v); }))
     {
-        std::vector<float> rawOut(static_cast<size_t>(cfg_.numActions), 0.0f);
-        if (!inferFn(obsInput_.data(), static_cast<int>(obsInput_.size()), rawOut.data(), cfg_.numActions) ||
-            !std::all_of(rawOut.begin(), rawOut.end(), [](float v) { return std::isfinite(v); }))
-        {
-            return {false, {}};
-        }
-        for (int i = 0; i < cfg_.numActions; ++i)
-        {
-            rawAction_[i] = std::clamp(rawOut[static_cast<size_t>(i)], -cfg_.rawActionClip, cfg_.rawActionClip);
-        }
+        return {false, {}};
     }
 
     PolicyStepOutput out{true, std::vector<double>(static_cast<size_t>(cfg_.numActions), 0.0)};
-    const double scale = standby ? cfg_.standbyActionScale : cfg_.actionScale;
     for (int i = 0; i < cfg_.numActions; ++i)
     {
         const size_t idx = static_cast<size_t>(i);
         const size_t r = static_cast<size_t>(cfg_.policyToRbtMap[idx]);
-        const double tgt = std::clamp((rawAction_[i] * scale + cfg_.defaultDofPos[idx]) * cfg_.jointDirection[idx],
-                                      static_cast<double>(cfg_.clipOutputLower[r]),
-                                      static_cast<double>(cfg_.clipOutputUpper[r]));
-        if (!std::isfinite(tgt)) { out.ok = false; return out; }
-        out.targetRbtPos[r] = tgt;
+        rawAction_[i] = std::clamp(rawOut[idx], -cfg_.rawActionClip, cfg_.rawActionClip);
+        out.targetRbtPos[r] = std::clamp(
+            (rawAction_[i] * cfg_.actionScale + cfg_.defaultDofPos[idx]) * cfg_.jointDirection[idx],
+            static_cast<double>(cfg_.clipOutputLower[r]),
+            static_cast<double>(cfg_.clipOutputUpper[r]));
     }
     return out;
-}
-
-void PolicyCore::computePdTorques(const double* q, const double* dq, const double* tgt,
-                                  int count, double kpScale, bool dampingOnly, double effortLimit, double* outTau) const
-{
-    const int n = std::min(count, cfg_.numActions);
-    const double s = std::clamp(kpScale, 0.0, 1.0);
-    for (int i = 0; i < n; ++i)
-    {
-        const size_t idx = static_cast<size_t>(i);
-        double tau = dampingOnly ? (-cfg_.protectKd * dq[i])
-                                 : ((cfg_.kp[idx] * s) * (std::clamp(tgt[i], -3.14, 3.14) - q[i]) - cfg_.kd[idx] * dq[i]);
-        if (effortLimit > 0.0) tau = std::clamp(tau, -effortLimit, effortLimit);
-        outTau[i] = tau;
-    }
 }
 
 } // namespace pi_locomotion

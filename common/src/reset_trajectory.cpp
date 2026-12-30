@@ -47,7 +47,7 @@ ResetPlanInfo JointResetTrajectory::start(double nowSec,
     const double minDurationBySpeed = (maxSpeedRadS > 1e-3) ? (1.5 * maxDelta / maxSpeedRadS) : 0.0;
     effectiveDurationSec_ = std::max({minDurationSec, minDurationBySpeed, 0.1});
     startTimeSec_ = nowSec;
-    return {effectiveDurationSec_, maxDeltaIdx, maxDelta};
+    return {effectiveDurationSec_, maxDeltaIdx};
 }
 
 ResetEvalResult JointResetTrajectory::evaluate(double nowSec) const

@@ -22,7 +22,6 @@ struct ControlEvent
 {
     ControlAction action{ControlAction::None};
     double vx{0.0}, vy{0.0}, dyaw{0.0};
-    std::string source;
 };
 
 struct VelocityLimits
@@ -33,8 +32,8 @@ struct VelocityLimits
 struct ControlInputConfig
 {
     bool enableKeyboard{true}, enableJoystick{true}, joyVelEnable{true};
-    std::string joyDevice{"/dev/input/js0"};
-    uint16_t cmdUdpPort{kDefaultCmdUdpPort};
+    std::string joyDevice;
+    uint16_t cmdUdpPort{0};
     VelocityLimits velLimits;
     int joyBtnA{0}, joyBtnX{2}, joyBtnBack{6}, joyBtnStart{7};
     int joyVelXAxis{1}, joyVelYAxis{0}, joyVelYawAxis{3};
@@ -56,9 +55,7 @@ public:
     void activateKeyboard();
     void stop();
 
-    bool isKeyboardActive() const { return keyboard_ && keyboard_->isActive(); }
     bool isJoystickCentered() const;
-    uint16_t cmdUdpPort() const { return cfg_.cmdUdpPort; }
 
     void pollEvents(bool isRunning, const double currentCmdVel[3], std::vector<ControlEvent>& out);
 

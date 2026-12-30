@@ -51,8 +51,6 @@ class PolicyCoreBinding:
 
         self.num_actions = int(self._lib.ht_policy_num_actions(self._handle))
         self.obs_dim = int(self._lib.ht_policy_obs_dim(self._handle))
-        self.dt = float(self._lib.ht_policy_dt(self._handle))
-        self.decimation = int(self._lib.ht_policy_decimation(self._handle))
         self.rl_freq = float(self._lib.ht_policy_rl_freq(self._handle))
         self.pd_freq = float(self._lib.ht_policy_pd_freq(self._handle))
         self.protect_kd = float(self._lib.ht_policy_protect_kd(self._handle))
@@ -79,7 +77,6 @@ class PolicyCoreBinding:
         self._q_buf = (ctypes.c_double * self.num_actions)()
         self._dq_buf = (ctypes.c_double * self.num_actions)()
         self._tgt_buf = (ctypes.c_double * self.num_actions)()
-        self._tau_buf = (ctypes.c_double * self.num_actions)()
 
     def _bind_signatures(self):
         lib = self._lib
@@ -100,10 +97,6 @@ class PolicyCoreBinding:
         lib.ht_policy_num_actions.restype = c_int
         lib.ht_policy_obs_dim.argtypes = [c_void_p]
         lib.ht_policy_obs_dim.restype = c_int
-        lib.ht_policy_dt.argtypes = [c_void_p]
-        lib.ht_policy_dt.restype = c_double
-        lib.ht_policy_decimation.argtypes = [c_void_p]
-        lib.ht_policy_decimation.restype = c_int
         lib.ht_policy_rl_freq.argtypes = [c_void_p]
         lib.ht_policy_rl_freq.restype = c_double
         lib.ht_policy_pd_freq.argtypes = [c_void_p]
@@ -130,8 +123,6 @@ class PolicyCoreBinding:
 
         lib.ht_policy_set_command.argtypes = [c_void_p, c_double, c_double, c_double]
         lib.ht_policy_set_command.restype = None
-        lib.ht_policy_clear_command.argtypes = [c_void_p]
-        lib.ht_policy_clear_command.restype = None
 
         lib.ht_policy_begin_reset.argtypes = [c_void_p, c_double]
         lib.ht_policy_begin_reset.restype = c_double
@@ -152,17 +143,6 @@ class PolicyCoreBinding:
             p_double, c_int, p_int, p_int, p_int,
         ]
         lib.ht_policy_step.restype = c_int
-
-        lib.ht_policy_compute_pd.argtypes = [
-            c_void_p, p_double, p_double, p_double, c_int,
-            c_double, c_int, c_double, p_double,
-        ]
-        lib.ht_policy_compute_pd.restype = None
-
-        lib.ht_policy_get_projected_gravity.argtypes = [c_void_p, p_double]
-        lib.ht_policy_get_projected_gravity.restype = c_int
-        lib.ht_policy_get_last_obs.argtypes = [c_void_p, p_float, c_int]
-        lib.ht_policy_get_last_obs.restype = c_int
 
     def close(self):
         if getattr(self, "_handle", None):
@@ -192,9 +172,6 @@ class PolicyCoreBinding:
 
     def set_command(self, vx, vy, dyaw):
         self._lib.ht_policy_set_command(self._handle, float(vx), float(vy), float(dyaw))
-
-    def clear_command(self):
-        self._lib.ht_policy_clear_command(self._handle)
 
     def begin_reset(self, now_sec):
         return float(self._lib.ht_policy_begin_reset(self._handle, float(now_sec)))
@@ -257,21 +234,3 @@ class PolicyCoreBinding:
             "state_name": self.state_name,
             "target": target,
         }
-
-    def compute_pd(self, q_rbt, dq_rbt, target_rbt, kp_scale=1.0, damping_only=False, effort_limit=21.0):
-        for i in range(self.num_actions):
-            self._q_buf[i] = float(q_rbt[i])
-            self._dq_buf[i] = float(dq_rbt[i])
-            self._tgt_buf[i] = float(target_rbt[i]) if target_rbt is not None else 0.0
-        self._lib.ht_policy_compute_pd(
-            self._handle,
-            self._q_buf,
-            self._dq_buf,
-            self._tgt_buf,
-            self.num_actions,
-            float(kp_scale),
-            1 if damping_only else 0,
-            float(effort_limit),
-            self._tau_buf,
-        )
-        return np.array(self._tau_buf[:], dtype=np.float64)

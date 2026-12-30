@@ -30,8 +30,6 @@ public:
         if (restore_) ::tcsetattr(fd_, TCSANOW, &original_);
     }
 
-    bool isActive() const { return restore_; }
-
     char readKey() const
     {
         if (!restore_) return 0;

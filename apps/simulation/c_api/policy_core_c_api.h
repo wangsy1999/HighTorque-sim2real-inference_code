@@ -16,8 +16,6 @@ void ht_policy_destroy(ht_policy_handle_t handle);
 
 int ht_policy_num_actions(ht_policy_handle_t handle);
 int ht_policy_obs_dim(ht_policy_handle_t handle);
-double ht_policy_dt(ht_policy_handle_t handle);
-int ht_policy_decimation(ht_policy_handle_t handle);
 double ht_policy_rl_freq(ht_policy_handle_t handle);
 double ht_policy_pd_freq(ht_policy_handle_t handle);
 double ht_policy_protect_kd(ht_policy_handle_t handle);
@@ -36,7 +34,6 @@ void ht_policy_set_sensor(ht_policy_handle_t handle,
                           double wx, double wy, double wz);
 
 void ht_policy_set_command(ht_policy_handle_t handle, double vx, double vy, double dyaw);
-void ht_policy_clear_command(ht_policy_handle_t handle);
 
 double ht_policy_begin_reset(ht_policy_handle_t handle, double now_sec);
 int ht_policy_toggle_running(ht_policy_handle_t handle);
@@ -55,19 +52,6 @@ int ht_policy_step(ht_policy_handle_t handle,
                    int* has_target_out,
                    int* reset_completed_out,
                    int* state_out);
-
-void ht_policy_compute_pd(ht_policy_handle_t handle,
-                          const double* q_rbt,
-                          const double* dq_rbt,
-                          const double* target_rbt,
-                          int count,
-                          double kp_scale,
-                          int damping_only,
-                          double effort_limit,
-                          double* tau_out);
-
-int ht_policy_get_projected_gravity(ht_policy_handle_t handle, double* g_out3);
-int ht_policy_get_last_obs(ht_policy_handle_t handle, float* obs_out, int max_count);
 
 #ifdef __cplusplus
 }

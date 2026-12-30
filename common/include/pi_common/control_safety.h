@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <string>
@@ -7,6 +8,29 @@
 
 namespace pi_common
 {
+
+inline void projectedGravityFromQuat(double qw, double qx, double qy, double qz,
+                                     double& pgx, double& pgy, double& pgz)
+{
+    const double n2 = qw * qw + qx * qx + qy * qy + qz * qz;
+    if (n2 > 1e-12)
+    {
+        const double inv = 1.0 / std::sqrt(n2);
+        const double w = qw * inv, x = qx * inv, y = qy * inv, z = qz * inv;
+        pgx = 2.0 * (w * y - x * z);
+        pgy = -2.0 * (w * x + y * z);
+        pgz = 2.0 * (x * x + y * y) - 1.0;
+    }
+    else
+    {
+        pgx = 0.0; pgy = 0.0; pgz = -1.0;
+    }
+}
+
+inline double tiltFromProjectedGravityZ(double projGz)
+{
+    return std::acos(std::clamp(-projGz, -1.0, 1.0));
+}
 
 /**
  * @brief Verify that every measured joint angle is finite and within tolerance [rad]

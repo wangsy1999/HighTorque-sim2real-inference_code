@@ -2,6 +2,7 @@
 #include "hightorque_hw/motor_driver.h"
 #include "pi_common/joint_map.h"
 #include "pi_common/loop_scheduler.h"
+#include "pi_common/motor_servo.h"
 #include "pi_common/sys_utils.h"
 
 #include <cmath>
@@ -91,29 +92,12 @@ void ReadOnlyMotorMonitor::runLoop()
     while (!stopRequested_.load())
     {
         rb.sendGetMotorStateCmd();
-
-        bool allValid = true;
-        for (int i = 0; i < jointMap.numJoints; ++i)
-        {
-            const size_t idx = static_cast<size_t>(i);
-            const int mIdx = jointMap.mapIndex[idx];
-            const auto ms = rb.motor(static_cast<size_t>(mIdx))->getState();
-            if (!std::isfinite(ms.position) || std::abs(ms.position) > 900.0f)
-            {
-                allValid = false;
-                break;
-            }
-            q[idx] = jointMap.motorToRobotPos(i, static_cast<double>(ms.position));
-            dq[idx] = jointMap.motorToRobotVel(i, static_cast<double>(ms.velocity));
-            tau[idx] = jointMap.motorToRobotTorque(i, static_cast<double>(ms.torque));
-        }
-
+        const bool allValid = pi_common::readMappedMotorStates(rb, jointMap, q, dq, tau);
         if (monitorPub_)
         {
             if (allValid) monitorPub_->publishState(q, dq, tau);
             monitorPub_->publishEnable(false, "IDLE_MONITOR", 0.0, 0.0, 0.0);
         }
-
         cycle.sleep();
     }
 

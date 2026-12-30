@@ -13,7 +13,7 @@ namespace pi_common
 
 ControlEvent parseKeyboardKey(char key, bool isRunning, const double cur[3])
 {
-    ControlEvent ev{ControlAction::None, 0, 0, 0, "keyboard"};
+    ControlEvent ev{ControlAction::None, 0, 0, 0};
     if (key == 0) return ev;
     if (key == ' ')               { ev.action = ControlAction::EmergencyStop; return ev; }
     if (key == '9')               { ev.action = ControlAction::EnableReal; return ev; }
@@ -39,7 +39,7 @@ ControlEvent parseKeyboardKey(char key, bool isRunning, const double cur[3])
 
 ControlEvent parseTextCommand(const std::string& raw, std::string* unknownOut)
 {
-    ControlEvent ev{ControlAction::None, 0, 0, 0, "udp"};
+    ControlEvent ev{ControlAction::None, 0, 0, 0};
     std::istringstream iss(raw);
     std::string head;
     if ((iss >> head) && (head == "vel" || head == "cmd_vel"))
@@ -173,7 +173,7 @@ void ControlInputHub::pollJoystick(bool isRunning, std::vector<ControlEvent>& ou
     auto btn = [&](int idx) {
         return idx >= 0 && idx < static_cast<int>(joy.buttons.size()) && joy.buttons[static_cast<size_t>(idx)] == 1;
     };
-    if (btn(cfg_.joyBtnBack)) { out.push_back({ControlAction::EmergencyStop, 0, 0, 0, "joystick"}); return; }
+    if (btn(cfg_.joyBtnBack)) { out.push_back({ControlAction::EmergencyStop, 0, 0, 0}); return; }
 
     const bool s = btn(cfg_.joyBtnStart), x = btn(cfg_.joyBtnX), a = btn(cfg_.joyBtnA);
     const bool sRise = s && !prevStart_, xRise = x && !prevX_, aRise = a && !prevA_;
@@ -182,9 +182,9 @@ void ControlInputHub::pollJoystick(bool isRunning, std::vector<ControlEvent>& ou
     const double now = monotonicNowSec();
     if (now - lastJoySec_ > 0.5)
     {
-        if (sRise) { lastJoySec_ = now; out.push_back({ControlAction::EnableReal, 0, 0, 0, "joystick"}); return; }
-        if (xRise) { lastJoySec_ = now; out.push_back({ControlAction::Reset, 0, 0, 0, "joystick"}); return; }
-        if (aRise) { lastJoySec_ = now; out.push_back({ControlAction::ToggleRun, 0, 0, 0, "joystick"}); return; }
+        if (sRise) { lastJoySec_ = now; out.push_back({ControlAction::EnableReal, 0, 0, 0}); return; }
+        if (xRise) { lastJoySec_ = now; out.push_back({ControlAction::Reset, 0, 0, 0}); return; }
+        if (aRise) { lastJoySec_ = now; out.push_back({ControlAction::ToggleRun, 0, 0, 0}); return; }
     }
 
     if (cfg_.joyVelEnable && isRunning && (lastExtVelSec_ <= 0.0 || now - lastExtVelSec_ > 0.5))
@@ -199,8 +199,7 @@ void ControlInputHub::pollJoystick(bool isRunning, std::vector<ControlEvent>& ou
         out.push_back({ControlAction::SetVelocity,
                        sx >= 0 ? sx * l.xMax : -sx * l.xMin,
                        sy >= 0 ? sy * l.yMax : -sy * l.yMin,
-                       syaw >= 0 ? syaw * l.yawMax : -syaw * l.yawMin,
-                       "joystick"});
+                       syaw >= 0 ? syaw * l.yawMax : -syaw * l.yawMin});
     }
 }
 

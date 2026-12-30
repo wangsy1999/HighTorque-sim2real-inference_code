@@ -27,7 +27,7 @@ struct ImuUdpPacket
 class MonitorPublisher
 {
 public:
-    bool init(const std::string& host = "127.0.0.1", uint16_t port = kDefaultMonitorUdpPort)
+    bool init(const std::string& host, uint16_t port)
     {
         return sender_.init(host, port);
     }

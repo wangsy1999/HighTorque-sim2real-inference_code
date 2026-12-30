@@ -111,7 +111,7 @@ public:
     int checkReadOnly()
     {
         if (!startHardware(false)) return 1;
-        const double tiltDeg = std::acos(std::clamp(-imu_.projGz, -1.0, 1.0)) * (180.0 / M_PI);
+        const double tiltDeg = pi_common::tiltFromProjectedGravityZ(imu_.projGz) * (180.0 / M_PI);
         std::printf("Read-only hardware check OK: %zu motors + IMU online (tilt=%.2f deg). Zero torque sent.\n",
                     motorServo_.motorCount(), tiltDeg);
         stop();
@@ -143,8 +143,7 @@ public:
                 policyCore_.updateImu(obs.qw, obs.qx, obs.qy, obs.qz, obs.gx, obs.gy, obs.gz);
                 policyCore_.setCommand(vel[0], vel[1], vel[2]);
                 const auto res = policyCore_.step(
-                    [this](const float* in, int is, float* out, int as) { return backend_->infer(in, is, out, as); },
-                    obs.mode == PolicyState::STANDBY);
+                    [this](const float* in, int is, float* out, int as) { return backend_->infer(in, is, out, as); });
                 if (!res.ok) throw std::runtime_error("Non-finite policy target");
                 return res.targetRbtPos;
             },
@@ -182,7 +181,6 @@ private:
     {
         std::vector<double> q, dq;
         double qw{1}, qx{0}, qy{0}, qz{0}, gx{0}, gy{0}, gz{0};
-        PolicyState mode{PolicyState::RUNNING};
     };
     using Worker = pi_common::PolicyWorker<WorkerObs, std::vector<double>>;
 
@@ -315,11 +313,7 @@ private:
         cmdVel_ = {0, 0, 0};
         activeTarget_ = standingPose_;
         hasTarget_ = true;
-        if (policyWorker_)
-        {
-            if (cfg_.standbyActionScale > 0.0) policyWorker_->begin(outputEnabled_);
-            else                               policyWorker_->pause();
-        }
+        if (policyWorker_) policyWorker_->pause();
         log_.line() << "[INFO] State -> STANDBY.\n";
     }
 
@@ -365,11 +359,10 @@ private:
                 state_ = PolicyState::STANDBY;
                 log_.line() << "[INFO] Reset complete -> STANDBY.\n";
                 if (!outputEnabled_ && cfg_.autoDryRun) tryStartPolicy();
-                else if (cfg_.standbyActionScale > 0.0 && policyWorker_) policyWorker_->begin(outputEnabled_);
             }
             return;
         }
-        if (state_ == PolicyState::STANDBY && cfg_.standbyActionScale <= 0.0)
+        if (state_ == PolicyState::STANDBY)
         {
             activeTarget_ = standingPose_;
             hasTarget_ = true;
@@ -378,7 +371,7 @@ private:
         if (!policyWorker_) return;
 
         policyWorker_->submit({joint_.q, joint_.dq, imu_.qw, imu_.qx, imu_.qy, imu_.qz,
-                               imu_.gxRadS, imu_.gyRadS, imu_.gzRadS, state_}, cmdVel_);
+                               imu_.gxRadS, imu_.gyRadS, imu_.gzRadS}, cmdVel_);
         try
         {
             if (auto latest = policyWorker_->latest()) activeTarget_ = latest->target;

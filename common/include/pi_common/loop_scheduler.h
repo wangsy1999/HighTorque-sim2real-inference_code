@@ -48,8 +48,6 @@ public:
         std::this_thread::sleep_until(advance(Clock::now()));
     }
 
-    Duration period() const { return period_; }
-
 private:
     Duration period_;
     TimePoint next_;

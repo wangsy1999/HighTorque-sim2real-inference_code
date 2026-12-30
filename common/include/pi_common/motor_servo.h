@@ -5,6 +5,7 @@
 #include "pi_common/udp_transport.h"
 
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -19,12 +20,40 @@ namespace pi_common
 struct MotorServoConfig
 {
     std::string robotParamFile;
-    uint16_t busCtrlPort{kDefaultBusCtrlUdpPort};
+    uint16_t busCtrlPort{0};
     JointMapConfig jointMap;
     std::vector<double> kp, kd, initialTargetRbtPos;
     double pdCtrlFreq{500.0}, startupTimeout{10.0}, protectKd{1.0}, maxTiltRad{0.80};
     bool tiltProtectEnable{true}, faultProtectEnable{false};
 };
+
+// Read all mapped motor states into robot-order vectors; returns false if any reading is invalid.
+inline bool readMappedMotorStates(hightorque_hw::MotorRobot& rb,
+                                  const JointMapConfig& jm,
+                                  std::vector<double>& q,
+                                  std::vector<double>& dq,
+                                  std::vector<double>& tau,
+                                  bool* anyFaultOut = nullptr)
+{
+    const size_t n = static_cast<size_t>(jm.numJoints);
+    if (q.size() != n) q.assign(n, 0.0);
+    if (dq.size() != n) dq.assign(n, 0.0);
+    if (tau.size() != n) tau.assign(n, 0.0);
+    bool fault = false;
+    bool valid = true;
+    for (int i = 0; i < jm.numJoints; ++i)
+    {
+        const size_t idx = static_cast<size_t>(i);
+        const auto ms = rb.motor(static_cast<size_t>(jm.mapIndex[idx]))->getState();
+        if (ms.fault != 0) fault = true;
+        if (!std::isfinite(ms.position) || std::abs(ms.position) > 900.0f) valid = false;
+        q[idx] = jm.motorToRobotPos(i, static_cast<double>(ms.position));
+        dq[idx] = jm.motorToRobotVel(i, static_cast<double>(ms.velocity));
+        tau[idx] = jm.motorToRobotTorque(i, static_cast<double>(ms.torque));
+    }
+    if (anyFaultOut) *anyFaultOut = fault;
+    return valid;
+}
 
 struct JointStateSnapshot
 {
