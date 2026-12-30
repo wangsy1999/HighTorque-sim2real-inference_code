@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Siyuan Wang
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
+# Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
+
 """Standalone read-only UDP telemetry subscriber and local web joint monitor for HighTorque robots.
 
 Inspired by wangsy1999/g1_deploy/apps/monitor/joint_monitor.py.

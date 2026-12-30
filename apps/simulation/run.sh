@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Siyuan Wang
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
+# Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 # ROS-free Mini Pi MuJoCo Sim2Sim launcher using standalone uv environment.
 # Usage:
 #   bash sim2sim/run.sh                           # Interactive manual control (default)

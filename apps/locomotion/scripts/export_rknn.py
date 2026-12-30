@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Siyuan Wang
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
+# Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
+
 """Convert an Isaac Lab / RSL-RL ONNX (or raw model_*.pt) MLP policy to RK3588 RKNN.
 
 Automatically downgrades high ONNX opset versions (e.g. opset 18 from PyTorch 2.x)

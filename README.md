@@ -1,6 +1,8 @@
 # HighTorque Mini Pi Sim2Real Deployment (`pi_deploy`)
 # 高擎机电 Mini Pi 强化学习推理框架（对齐 `g1_deploy` 架构 · 零 ROS 原生版）
 
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
+
 ---
 
 ## 目录结构（除底层 `hardware/` 外全面对齐 `wangsy1999/g1_deploy`）

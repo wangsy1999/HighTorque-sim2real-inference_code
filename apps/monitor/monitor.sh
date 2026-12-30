@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Siyuan Wang
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
+# Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 # Zero-ROS read-only web joint monitor launcher (reads UDP port & joint config from pi_locomotion.json)
 # Usage: bash apps/monitor/monitor.sh [HOST=0.0.0.0] [PORT=8765] [UDP_PORT]
 set -euo pipefail
