@@ -38,10 +38,9 @@ struct PolicyConfig
     double resetDuration{0.0}, startupTimeout{0.0}, stateTimeout{0.0};
     bool tiltProtectEnable{true}, faultProtectEnable{false};
 
-    bool dryRun{true}, allowRealOutput{true}, autoDryRun{false};
-    bool enableKeyboard{true}, enableJoystick{true}, joyVelEnable{true}, publishRbtState{true};
+    bool dryRun{true};
     std::string monitorHost;
-    uint16_t monitorPort{0}, cmdPort{0}, imuUdpPort{0}, busCtrlPort{0};
+    uint16_t monitorPort{0}, imuUdpPort{0}, busCtrlPort{0};
 
     // Strict fail-fast loader: throws std::runtime_error if file or any required field is missing/invalid.
     static PolicyConfig loadFromFile(const std::string& path);

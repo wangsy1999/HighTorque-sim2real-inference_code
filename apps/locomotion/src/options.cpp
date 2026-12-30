@@ -25,21 +25,9 @@ Options parseOptions(int argc, char** argv)
         else if (arg == "--check-joystick") { opts.mode = Mode::CheckJoystick; ++diagModes; }
         else if (arg == "--read-only")      { opts.mode = Mode::ReadOnly; ++diagModes; }
         else if (arg == "--config")         opts.configFile = nextVal("--config");
-        else if (arg == "--robot-param")    opts.robotParamOverride = nextVal("--robot-param");
-        else if (arg == "--policy")         opts.policyPathOverride = nextVal("--policy");
         else if (arg == "--joystick" || arg == "--joy-dev") opts.joyDeviceOverride = nextVal("--joystick");
-        else if (arg == "--no-joy")         { opts.hasJoystickOverride = true; opts.joystickOverride = false; }
         else if (arg == "--dry-run")        { opts.hasDryRunOverride = true; opts.dryRunOverride = true; }
         else if (arg == "--real")           { opts.hasDryRunOverride = true; opts.dryRunOverride = false; }
-        else if (arg == "--auto-dry-run")   { opts.hasAutoDryRunOverride = true; opts.autoDryRunOverride = true; }
-        else if (arg == "--lock-dry-run")   { opts.hasAllowRealOverride = true; opts.allowRealOverride = false; }
-        else if (arg == "--no-keyboard")    { opts.hasKeyboardOverride = true; opts.keyboardOverride = false; }
-        else if (arg == "--reset-duration") opts.resetDurationOverride = std::stod(nextVal("--reset-duration"));
-        else if (arg == "--monitor-host")   opts.monitorHostOverride = nextVal("--monitor-host");
-        else if (arg == "--monitor-port")   opts.monitorPortOverride = static_cast<uint16_t>(std::stoi(nextVal("--monitor-port")));
-        else if (arg == "--cmd-port")       opts.cmdPortOverride = static_cast<uint16_t>(std::stoi(nextVal("--cmd-port")));
-        else if (arg == "--imu-udp-port")   opts.imuUdpPortOverride = static_cast<uint16_t>(std::stoi(nextVal("--imu-udp-port")));
-        else if (arg == "--bus-ctrl-port")  opts.busCtrlPortOverride = static_cast<uint16_t>(std::stoi(nextVal("--bus-ctrl-port")));
         else throw std::invalid_argument("Unknown argument: " + arg);
     }
     if (diagModes > 1) throw std::invalid_argument("Choose only one diagnostic mode");
@@ -58,10 +46,8 @@ Options parseOptions(int argc, char** argv)
 
 void printUsage(const std::string& program)
 {
-    std::cout << "Usage: " << program << " [--config JSON] [--robot-param YAML] [--policy RKNN]\n"
-              << "Diagnostic modes: --check-policy | --check-joystick [--joystick DEV] | --read-only\n"
-              << "Runtime flags:    --dry-run | --real | --auto-dry-run | --lock-dry-run | --no-joy | --no-keyboard\n"
-              << "Overrides:        --reset-duration SEC --monitor-host IP --monitor-port P --cmd-port P --imu-udp-port P --bus-ctrl-port P\n";
+    std::cout << "Usage: " << program << " [--config JSON] [--dry-run | --real]\n"
+              << "Diagnostic modes: --check-policy | --check-joystick [--joystick DEV] | --read-only\n";
 }
 
 } // namespace pi_locomotion

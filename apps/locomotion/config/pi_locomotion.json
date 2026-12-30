@@ -63,15 +63,8 @@
   },
   "runtime": {
     "dry_run": true,
-    "allow_real_output": true,
-    "auto_dry_run": false,
-    "enable_keyboard": true,
-    "enable_joystick": true,
-    "joy_vel_enable": true,
-    "publish_rbt_state": true,
     "monitor_host": "127.0.0.1",
     "monitor_port": 19870,
-    "cmd_port": 19871,
     "imu_udp_port": 19872,
     "bus_ctrl_port": 19873
   }

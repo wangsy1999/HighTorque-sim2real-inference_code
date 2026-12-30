@@ -357,12 +357,6 @@ class JointMonitor:
             )
         elif msg_type == "imu":
             self.on_imu(quat=payload.get("quat"), gyro=payload.get("gyro"), accel=payload.get("accel"))
-        elif msg_type == "cmd_vel":
-            vel = _parse_vec3(payload.get("vel"))
-            if vel is not None:
-                with self.lock:
-                    self.cmd_vel = vel
-                    self.cmd_vel_at = time.monotonic()
 
     def on_imu(self, quat=None, gyro=None, accel=None):
         data = parse_imu(quat, gyro, accel)

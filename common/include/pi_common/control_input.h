@@ -2,10 +2,8 @@
 
 #include "hightorque_hw/joystick_input.h"
 #include "pi_common/keyboard.h"
-#include "pi_common/udp_transport.h"
 
 #include <atomic>
-#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -15,7 +13,7 @@ namespace pi_common
 
 enum class ControlAction
 {
-    None = 0, EnableReal, DisableReal, Reset, ToggleRun, Run, Standby, EmergencyStop, Quit, SetVelocity,
+    None = 0, EnableReal, DisableReal, Reset, ToggleRun, EmergencyStop, SetVelocity,
 };
 
 struct ControlEvent
@@ -31,16 +29,11 @@ struct VelocityLimits
 
 struct ControlInputConfig
 {
-    bool enableKeyboard{true}, enableJoystick{true}, joyVelEnable{true};
     std::string joyDevice;
-    uint16_t cmdUdpPort{0};
     VelocityLimits velLimits;
-    int joyBtnA{0}, joyBtnX{2}, joyBtnBack{6}, joyBtnStart{7};
-    int joyVelXAxis{1}, joyVelYAxis{0}, joyVelYawAxis{3};
 };
 
 ControlEvent parseKeyboardKey(char key, bool isRunning, const double currentCmdVel[3]);
-ControlEvent parseTextCommand(const std::string& rawCmd, std::string* unknownCmdOut = nullptr);
 int runJoystickCheck(const std::string& devicePath, const std::atomic<bool>& quit);
 
 class ControlInputHub
@@ -56,7 +49,6 @@ public:
     void stop();
 
     bool isJoystickCentered() const;
-
     void pollEvents(bool isRunning, const double currentCmdVel[3], std::vector<ControlEvent>& out);
 
 private:
@@ -65,9 +57,8 @@ private:
     ControlInputConfig cfg_;
     std::unique_ptr<KeyboardInput> keyboard_;
     hightorque_hw::JoystickInput joystick_;
-    UdpReceiver cmdUdp_;
     bool prevStart_{false}, prevX_{false}, prevA_{false};
-    double lastJoySec_{0.0}, lastExtVelSec_{0.0};
+    double lastJoySec_{0.0}, lastKeyVelSec_{0.0};
 };
 
 } // namespace pi_common

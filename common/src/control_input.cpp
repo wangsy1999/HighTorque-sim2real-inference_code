@@ -1,15 +1,24 @@
 #include "pi_common/control_input.h"
 #include "pi_common/sys_utils.h"
 
-#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <sstream>
 #include <thread>
 
 namespace pi_common
 {
+
+namespace
+{
+constexpr int kJoyBtnA = 0;
+constexpr int kJoyBtnX = 2;
+constexpr int kJoyBtnBack = 6;
+constexpr int kJoyBtnStart = 7;
+constexpr int kJoyVelXAxis = 1;
+constexpr int kJoyVelYAxis = 0;
+constexpr int kJoyVelYawAxis = 3;
+} // namespace
 
 ControlEvent parseKeyboardKey(char key, bool isRunning, const double cur[3])
 {
@@ -37,66 +46,35 @@ ControlEvent parseKeyboardKey(char key, bool isRunning, const double cur[3])
     return ev;
 }
 
-ControlEvent parseTextCommand(const std::string& raw, std::string* unknownOut)
-{
-    ControlEvent ev{ControlAction::None, 0, 0, 0};
-    std::istringstream iss(raw);
-    std::string head;
-    if ((iss >> head) && (head == "vel" || head == "cmd_vel"))
-    {
-        if (iss >> ev.vx >> ev.vy >> ev.dyaw) { ev.action = ControlAction::SetVelocity; return ev; }
-    }
-
-    std::string cmd;
-    for (unsigned char c : raw) if (!std::isspace(c)) cmd.push_back(static_cast<char>(std::tolower(c)));
-    if (cmd.empty()) return ev;
-
-    if (cmd == "enable" || cmd == "handover" || cmd == "real") ev.action = ControlAction::EnableReal;
-    else if (cmd == "disable" || cmd == "dry_run" || cmd == "dry") ev.action = ControlAction::DisableReal;
-    else if (cmd == "reset")   ev.action = ControlAction::Reset;
-    else if (cmd == "toggle")  ev.action = ControlAction::ToggleRun;
-    else if (cmd == "run")     ev.action = ControlAction::Run;
-    else if (cmd == "standby") ev.action = ControlAction::Standby;
-    else if (cmd == "stop" || cmd == "quit") ev.action = ControlAction::Quit;
-    else if (unknownOut) *unknownOut = cmd;
-    return ev;
-}
-
 void ControlInputHub::start(const ControlInputConfig& cfg)
 {
     stop();
     cfg_ = cfg;
     prevStart_ = prevX_ = prevA_ = false;
-    lastJoySec_ = lastExtVelSec_ = 0.0;
-    if (!cmdUdp_.bind(cfg_.cmdUdpPort, "127.0.0.1"))
-    {
-        std::fprintf(stderr, "[WARN] Could not bind command UDP port %u\n", cfg_.cmdUdpPort);
-    }
-    if (cfg_.enableJoystick) joystick_.start(cfg_.joyDevice);
+    lastJoySec_ = lastKeyVelSec_ = 0.0;
+    if (!cfg_.joyDevice.empty()) joystick_.start(cfg_.joyDevice);
 }
 
 void ControlInputHub::activateKeyboard()
 {
-    if (cfg_.enableKeyboard && !keyboard_) keyboard_ = std::make_unique<KeyboardInput>();
+    if (!keyboard_) keyboard_ = std::make_unique<KeyboardInput>();
 }
 
 void ControlInputHub::stop()
 {
     keyboard_.reset();
     joystick_.stop();
-    cmdUdp_.close();
 }
 
 bool ControlInputHub::isJoystickCentered() const
 {
-    if (!cfg_.enableJoystick) return true;
     hightorque_hw::JoystickState joy;
     if (!joystick_.getState(joy)) return true;
     auto busy = [&](int idx) {
-        return idx >= 0 && idx < static_cast<int>(joy.axes.size()) &&
+        return idx < static_cast<int>(joy.axes.size()) &&
                std::abs(joy.axes[static_cast<size_t>(idx)]) >= 0.12;
     };
-    return !busy(cfg_.joyVelXAxis) && !busy(cfg_.joyVelYAxis) && !busy(cfg_.joyVelYawAxis);
+    return !busy(kJoyVelXAxis) && !busy(kJoyVelYAxis) && !busy(kJoyVelYawAxis);
 }
 
 int runJoystickCheck(const std::string& devicePath, const std::atomic<bool>& quit)
@@ -134,34 +112,11 @@ void ControlInputHub::pollEvents(bool isRunning, const double cur[3], std::vecto
             auto ev = parseKeyboardKey(key, isRunning, cur);
             if (ev.action != ControlAction::None)
             {
-                if (ev.action == ControlAction::SetVelocity) lastExtVelSec_ = monotonicNowSec();
-                out.push_back(std::move(ev));
+                if (ev.action == ControlAction::SetVelocity) lastKeyVelSec_ = monotonicNowSec();
+                out.push_back(ev);
             }
         }
     }
-
-    if (cmdUdp_.isOpen())
-    {
-        char buf[256];
-        for (int i = 0; i < 8; ++i)
-        {
-            const ssize_t n = cmdUdp_.recvFrom(buf, sizeof(buf) - 1, 0);
-            if (n <= 0) break;
-            buf[n] = '\0';
-            std::string unknown;
-            auto ev = parseTextCommand(std::string(buf, static_cast<size_t>(n)), &unknown);
-            if (ev.action != ControlAction::None)
-            {
-                if (ev.action == ControlAction::SetVelocity) lastExtVelSec_ = monotonicNowSec();
-                out.push_back(std::move(ev));
-            }
-            else if (!unknown.empty())
-            {
-                std::fprintf(stderr, "[WARN] Unknown UDP command '%s'\n", unknown.c_str());
-            }
-        }
-    }
-
     pollJoystick(isRunning, out);
 }
 
@@ -171,11 +126,11 @@ void ControlInputHub::pollJoystick(bool isRunning, std::vector<ControlEvent>& ou
     if (!joystick_.getState(joy)) return;
 
     auto btn = [&](int idx) {
-        return idx >= 0 && idx < static_cast<int>(joy.buttons.size()) && joy.buttons[static_cast<size_t>(idx)] == 1;
+        return idx < static_cast<int>(joy.buttons.size()) && joy.buttons[static_cast<size_t>(idx)] == 1;
     };
-    if (btn(cfg_.joyBtnBack)) { out.push_back({ControlAction::EmergencyStop, 0, 0, 0}); return; }
+    if (btn(kJoyBtnBack)) { out.push_back({ControlAction::EmergencyStop, 0, 0, 0}); return; }
 
-    const bool s = btn(cfg_.joyBtnStart), x = btn(cfg_.joyBtnX), a = btn(cfg_.joyBtnA);
+    const bool s = btn(kJoyBtnStart), x = btn(kJoyBtnX), a = btn(kJoyBtnA);
     const bool sRise = s && !prevStart_, xRise = x && !prevX_, aRise = a && !prevA_;
     prevStart_ = s; prevX_ = x; prevA_ = a;
 
@@ -187,14 +142,14 @@ void ControlInputHub::pollJoystick(bool isRunning, std::vector<ControlEvent>& ou
         if (aRise) { lastJoySec_ = now; out.push_back({ControlAction::ToggleRun, 0, 0, 0}); return; }
     }
 
-    if (cfg_.joyVelEnable && isRunning && (lastExtVelSec_ <= 0.0 || now - lastExtVelSec_ > 0.5))
+    if (isRunning && (lastKeyVelSec_ <= 0.0 || now - lastKeyVelSec_ > 0.5))
     {
         auto axis = [&](int idx) {
-            if (idx < 0 || idx >= static_cast<int>(joy.axes.size())) return 0.0;
+            if (idx >= static_cast<int>(joy.axes.size())) return 0.0;
             const double v = joy.axes[static_cast<size_t>(idx)];
             return std::abs(v) < 0.08 ? 0.0 : v;
         };
-        const double sx = axis(cfg_.joyVelXAxis), sy = axis(cfg_.joyVelYAxis), syaw = axis(cfg_.joyVelYawAxis);
+        const double sx = axis(kJoyVelXAxis), sy = axis(kJoyVelYAxis), syaw = axis(kJoyVelYawAxis);
         const auto& l = cfg_.velLimits;
         out.push_back({ControlAction::SetVelocity,
                        sx >= 0 ? sx * l.xMax : -sx * l.xMin,

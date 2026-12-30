@@ -36,9 +36,8 @@ bash scripts/run_base.sh
 
 ### 终端 B（RL 行走控制器，默认 `--dry-run`，未检测到 `pi_base` 时会自动拉起）
 ```bash
-./pi real                               # 默认空跑启动（推荐）
-./pi real --dry-run --auto-dry-run      # 一键自动空跑预览
-./pi real --dry-run --lock-dry-run      # 严格空跑锁定
+./pi real                 # 默认安全空跑启动，按 9/Start 接管真机
+./pi real --real          # 直接真机模式启动
 ```
 
 ---

@@ -64,15 +64,8 @@ void loadHardware(const ConfigReader& hw, PolicyConfig& cfg, size_t n)
 void loadRuntime(const ConfigReader& rt, PolicyConfig& cfg)
 {
     rt.read("dry_run", cfg.dryRun);
-    rt.read("allow_real_output", cfg.allowRealOutput);
-    rt.read("auto_dry_run", cfg.autoDryRun);
-    rt.read("enable_keyboard", cfg.enableKeyboard);
-    rt.read("enable_joystick", cfg.enableJoystick);
-    rt.read("joy_vel_enable", cfg.joyVelEnable);
-    rt.read("publish_rbt_state", cfg.publishRbtState);
     rt.read("monitor_host", cfg.monitorHost);
     rt.readPort("monitor_port", cfg.monitorPort);
-    rt.readPort("cmd_port", cfg.cmdPort);
     rt.readPort("imu_udp_port", cfg.imuUdpPort);
     rt.readPort("bus_ctrl_port", cfg.busCtrlPort);
 }
@@ -142,7 +135,7 @@ void PolicyConfig::validate() const
         throw std::runtime_error("gait_phase.period must be positive");
     if (historyOrder != "term" && historyOrder != "frame" && historyOrder != "time")
         throw std::runtime_error("history_order must be 'term', 'frame', or 'time'");
-    if (monitorHost.empty() || monitorPort == 0 || cmdPort == 0 || imuUdpPort == 0 || busCtrlPort == 0)
+    if (monitorHost.empty() || monitorPort == 0 || imuUdpPort == 0 || busCtrlPort == 0)
         throw std::runtime_error("Invalid runtime transport settings in policy config");
 
     const size_t n = static_cast<size_t>(numActions);

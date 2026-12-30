@@ -34,32 +34,10 @@ namespace
 
 constexpr double kNearPoseTolRad = 0.35;
 
-pi_common::JointMapConfig toJointMap(const PolicyConfig& cfg)
-{
-    pi_common::JointMapConfig jm{cfg.numActions, cfg.mapIndex, cfg.motorDirection};
-    jm.validate();
-    return jm;
-}
-
-PolicyConfig loadAndApplyOverrides(const Options& opts)
+PolicyConfig loadConfig(const Options& opts)
 {
     PolicyConfig cfg = PolicyConfig::loadFromFile(opts.configFile);
-    if (!opts.policyPathOverride.empty())  cfg.policyPath = opts.policyPathOverride;
-    if (!opts.robotParamOverride.empty())  cfg.robotParamPath = opts.robotParamOverride;
-    if (!opts.joyDeviceOverride.empty())   cfg.joyDevice = opts.joyDeviceOverride;
-    if (opts.hasJoystickOverride)          cfg.enableJoystick = opts.joystickOverride;
-    if (opts.hasDryRunOverride)            cfg.dryRun = opts.dryRunOverride;
-    if (opts.hasAllowRealOverride)         cfg.allowRealOutput = opts.allowRealOverride;
-    if (opts.hasAutoDryRunOverride)        cfg.autoDryRun = opts.autoDryRunOverride;
-    if (opts.hasKeyboardOverride)          cfg.enableKeyboard = opts.keyboardOverride;
-    if (opts.resetDurationOverride > 1e-3) cfg.resetDuration = opts.resetDurationOverride;
-    if (!opts.monitorHostOverride.empty()) cfg.monitorHost = opts.monitorHostOverride;
-    if (opts.monitorPortOverride > 0)      cfg.monitorPort = opts.monitorPortOverride;
-    if (opts.cmdPortOverride > 0)          cfg.cmdPort = opts.cmdPortOverride;
-    if (opts.imuUdpPortOverride > 0)       cfg.imuUdpPort = opts.imuUdpPortOverride;
-    if (opts.busCtrlPortOverride > 0)      cfg.busCtrlPort = opts.busCtrlPortOverride;
-    if (!cfg.allowRealOutput)              cfg.dryRun = true;
-    cfg.validate();
+    if (opts.hasDryRunOverride) cfg.dryRun = opts.dryRunOverride;
     return cfg;
 }
 
@@ -68,15 +46,14 @@ class LocomotionController
 public:
     LocomotionController(const Options& opts, std::unique_ptr<pi_common::PolicyBackend> backend)
         : configFile_(opts.configFile),
-          robotParamOverride_(opts.robotParamOverride),
-          cfg_(loadAndApplyOverrides(opts)),
+          cfg_(loadConfig(opts)),
           policyCore_(cfg_),
           backend_(backend ? std::move(backend) : pi_common::createDefaultPolicyBackend())
     {
         resetTraj_.configure(cfg_.numActions, cfg_.resetDuration);
         standingPose_ = policyCore_.standingPose();
         activeTarget_ = standingPose_;
-        outputEnabled_ = !cfg_.dryRun && cfg_.allowRealOutput;
+        outputEnabled_ = !cfg_.dryRun;
     }
 
     ~LocomotionController() { stop(); }
@@ -94,12 +71,11 @@ public:
         policyCore_.updateImu(1, 0, 0, 0, 0, 0, 0);
         policyCore_.setCommand(0, 0, 0);
 
-        bool ok = false;
         const auto res = policyCore_.step([&](const float* obs, int os, float* out, int as) {
-            return (ok = backend_->infer(obs, os, out, as));
+            return backend_->infer(obs, os, out, as);
         });
         backend_->release();
-        if (!ok || !res.ok) return 1;
+        if (!res.ok) return 1;
 
         std::printf("Policy OK: backend=%s, obs=%d, actions=%d, dt=%.4f s\nTargets (rad):",
                     backend_->backendName(), cfg_.totalObsDim(), cfg_.numActions, 1.0 / cfg_.rlCtrlFreq);
@@ -114,24 +90,22 @@ public:
         const double tiltDeg = pi_common::tiltFromProjectedGravityZ(imu_.projGz) * (180.0 / M_PI);
         std::printf("Read-only hardware check OK: %zu motors + IMU online (tilt=%.2f deg). Zero torque sent.\n",
                     motorServo_.motorCount(), tiltDeg);
-        stop();
         return 0;
     }
 
     int run()
     {
         monitorPub_.init(cfg_.monitorHost, cfg_.monitorPort);
-        inputHub_.start({cfg_.enableKeyboard, cfg_.enableJoystick, cfg_.joyVelEnable, cfg_.joyDevice,
-                         cfg_.cmdPort, {cfg_.cmdVelXMin, cfg_.cmdVelXMax, cfg_.cmdVelYMin, cfg_.cmdVelYMax,
-                                        cfg_.cmdVelYawMin, cfg_.cmdVelYawMax}});
+        inputHub_.start({cfg_.joyDevice,
+                         {cfg_.cmdVelXMin, cfg_.cmdVelXMax, cfg_.cmdVelYMin, cfg_.cmdVelYMax,
+                          cfg_.cmdVelYawMin, cfg_.cmdVelYawMax}});
 
-        if (!startHardware(true)) { stop(); return 1; }
+        if (!startHardware(true)) return 1;
 
         std::string err;
         if (!backend_->load(cfg_.policyPath, cfg_.totalObsDim(), cfg_.numActions, &err))
         {
             log_.line() << "[ERROR] Failed to load policy (" << cfg_.policyPath << "): " << err << '\n';
-            stop();
             return 1;
         }
 
@@ -152,27 +126,25 @@ public:
         inputHub_.activateKeyboard();
         log_.line() << "Ready (" << (outputEnabled_ ? "REAL" : "DRY RUN")
                     << "). Dry: P -> wait -> R. Real: 9/Start -> P -> wait -> R. Space/Ctrl+C: stop.\n";
-        if (!outputEnabled_ && cfg_.autoDryRun) beginReset();
 
         auto cycle = pi_common::LoopScheduler<>::fromHz(cfg_.rlCtrlFreq);
         std::vector<pi_common::ControlEvent> events;
-        while (!quit_.load() && !pi_common::stopRequested())
+        while (!shouldStop())
         {
             readState();
             inputHub_.pollEvents(state_ == PolicyState::RUNNING, cmdVel_.data(), events);
             for (const auto& ev : events)
             {
                 handleEvent(ev);
-                if (quit_.load() || pi_common::stopRequested()) break;
+                if (shouldStop()) break;
             }
-            if (quit_.load() || pi_common::stopRequested()) break;
+            if (shouldStop()) break;
             updateTargets();
             publishTargets();
             cycle.sleep();
         }
 
         monitorPub_.publishEnable(false, "STOPPED", 0, 0, 0);
-        stop();
         return 0;
     }
 
@@ -184,10 +156,19 @@ private:
     };
     using Worker = pi_common::PolicyWorker<WorkerObs, std::vector<double>>;
 
+    bool shouldStop() const { return quit_ || pi_common::stopRequested(); }
+
+    void enterNotReady()
+    {
+        if (policyWorker_) policyWorker_->pause();
+        state_ = PolicyState::NOT_READY;
+        cmdVel_ = {0, 0, 0};
+    }
+
     bool startHardware(bool withProtection)
     {
         std::string err;
-        if (!pi_common::ensureBaseRunning(configFile_, robotParamOverride_, cfg_.busCtrlPort, &err))
+        if (!pi_common::ensureBaseRunning(configFile_, cfg_.busCtrlPort, &err))
         {
             std::fprintf(stderr, "[ERROR] %s\n", err.c_str());
             return false;
@@ -199,9 +180,10 @@ private:
         }
 
         pi_common::MotorServoConfig scfg{
-            cfg_.robotParamPath, cfg_.busCtrlPort, toJointMap(cfg_), cfg_.kp, cfg_.kd, standingPose_,
-            cfg_.pdCtrlFreq, cfg_.startupTimeout, cfg_.protectKd, cfg_.maxTiltRad,
-            withProtection && cfg_.tiltProtectEnable, withProtection && cfg_.faultProtectEnable};
+            cfg_.robotParamPath, cfg_.busCtrlPort,
+            {cfg_.numActions, cfg_.mapIndex, cfg_.motorDirection},
+            cfg_.kp, cfg_.kd, standingPose_, cfg_.pdCtrlFreq, cfg_.startupTimeout, cfg_.protectKd,
+            cfg_.maxTiltRad, withProtection && cfg_.tiltProtectEnable, withProtection && cfg_.faultProtectEnable};
         auto tiltFn = withProtection ? pi_common::MotorServo::ProjectedGravityZProvider(
                                            [this]() { return imuFeed_.latestProjectedGravityZ(); })
                                      : pi_common::MotorServo::ProjectedGravityZProvider{};
@@ -221,27 +203,27 @@ private:
         return false;
     }
 
-    bool sensorsFresh()
+    void readState()
     {
         motorServo_.getLatestJointState(joint_);
         imuFeed_.getLatest(imu_);
-        if (!joint_.received || !imu_.received) return false;
-        const double now = pi_common::monotonicNowSec();
-        if (now - joint_.timestampSec > cfg_.stateTimeout || now - imu_.timestampSec > cfg_.stateTimeout) return false;
-        for (int i = 0; i < cfg_.numActions; ++i)
-            if (!std::isfinite(joint_.q[static_cast<size_t>(i)]) || !std::isfinite(joint_.dq[static_cast<size_t>(i)]))
-                return false;
-        return std::isfinite(imu_.gxRadS) && std::isfinite(imu_.gyRadS) && std::isfinite(imu_.gzRadS);
-    }
 
-    void readState()
-    {
+        const double now = pi_common::monotonicNowSec();
+        sensorsFresh_ = joint_.received && imu_.received &&
+                        (now - joint_.timestampSec <= cfg_.stateTimeout) &&
+                        (now - imu_.timestampSec <= cfg_.stateTimeout);
+        for (int i = 0; sensorsFresh_ && i < cfg_.numActions; ++i)
+        {
+            const size_t idx = static_cast<size_t>(i);
+            if (!std::isfinite(joint_.q[idx]) || !std::isfinite(joint_.dq[idx])) sensorsFresh_ = false;
+        }
+
         if (motorServo_.consumeSafetyTripped())
         {
             log_.line() << "[ERROR] PD safety protection tripped; disarming.\n";
             disarm(false);
         }
-        if (!sensorsFresh() && outputEnabled_ && state_ != PolicyState::NOT_READY)
+        if (!sensorsFresh_ && outputEnabled_ && state_ != PolicyState::NOT_READY)
         {
             log_.line() << "[ERROR] Sensor stale during real output; disarming.\n";
             disarm(true);
@@ -251,10 +233,7 @@ private:
     void disarm(bool damp)
     {
         const bool wasActive = motorServo_.isActive();
-        if (policyWorker_) policyWorker_->pause();
-        state_ = PolicyState::NOT_READY;
-        hasTarget_ = false;
-        cmdVel_ = {0, 0, 0};
+        enterNotReady();
         outputEnabled_ = false;
         if (damp && wasActive) motorServo_.enterDamping(0.3);
         else                   motorServo_.relax();
@@ -262,13 +241,10 @@ private:
 
     void takeOver()
     {
-        if (!cfg_.allowRealOutput || outputEnabled_) return;
+        if (outputEnabled_) return;
         if (!inputHub_.isJoystickCentered()) { log_.line() << "[WARN] Center sticks before 9/Start handover.\n"; return; }
-        if (!sensorsFresh()) { log_.line() << "[ERROR] Sensors not fresh; handover rejected.\n"; return; }
-        if (policyWorker_) policyWorker_->pause();
-        state_ = PolicyState::NOT_READY;
-        hasTarget_ = false;
-        cmdVel_ = {0, 0, 0};
+        if (!sensorsFresh_) { log_.line() << "[ERROR] Sensors not fresh; handover rejected.\n"; return; }
+        enterNotReady();
         motorServo_.clearSafetyTripped();
         motorServo_.enterDamping(0.0);
         outputEnabled_ = true;
@@ -277,15 +253,12 @@ private:
 
     void beginReset()
     {
-        if (!sensorsFresh()) { log_.line() << "[ERROR] Sensors not fresh; reset rejected.\n"; return; }
-        if (policyWorker_) policyWorker_->pause();
-        cmdVel_ = {0, 0, 0};
+        if (!sensorsFresh_) { log_.line() << "[ERROR] Sensors not fresh; reset rejected.\n"; return; }
+        enterNotReady();
         const auto plan = resetTraj_.start(pi_common::monotonicNowSec(), joint_.q, standingPose_,
                                            cfg_.resetDuration, cfg_.maxResetSpeed);
         state_ = PolicyState::RESETTING;
         activeTarget_ = resetTraj_.startPos();
-        hasTarget_ = true;
-        if (outputEnabled_) motorServo_.setTarget(activeTarget_);
         log_.line() << "[INFO] Resetting (" << (outputEnabled_ ? "REAL" : "DRY") << ", "
                     << std::fixed << std::setprecision(2) << plan.durationSec << " s).\n";
     }
@@ -294,14 +267,13 @@ private:
     {
         if (state_ != PolicyState::STANDBY) { log_.line() << "[WARN] Complete reset (STANDBY) first.\n"; return; }
         if (!inputHub_.isJoystickCentered()) { log_.line() << "[WARN] Center sticks before R/A policy entry.\n"; return; }
-        if (outputEnabled_ && (!sensorsFresh() || !pi_common::nearPose(joint_.q, standingPose_, kNearPoseTolRad)))
+        if (outputEnabled_ && (!sensorsFresh_ || !pi_common::nearPose(joint_.q, standingPose_, kNearPoseTolRad)))
         {
             log_.line() << "[ERROR] Measured pose too far from standing pose (> 0.35 rad); re-run P reset.\n";
             return;
         }
         cmdVel_ = {0, 0, 0};
         activeTarget_ = standingPose_;
-        hasTarget_ = true;
         state_ = PolicyState::RUNNING;
         if (policyWorker_) policyWorker_->begin(outputEnabled_);
         log_.line() << "[INFO] " << (outputEnabled_ ? "REAL" : "DRY") << " policy ON.\n";
@@ -312,7 +284,6 @@ private:
         state_ = PolicyState::STANDBY;
         cmdVel_ = {0, 0, 0};
         activeTarget_ = standingPose_;
-        hasTarget_ = true;
         if (policyWorker_) policyWorker_->pause();
         log_.line() << "[INFO] State -> STANDBY.\n";
     }
@@ -326,13 +297,10 @@ private:
             case A::DisableReal: disarm(true); break;
             case A::Reset:       beginReset(); break;
             case A::ToggleRun:   if (state_ == PolicyState::STANDBY) tryStartPolicy(); else if (state_ == PolicyState::RUNNING) enterStandby(); break;
-            case A::Run:         if (state_ != PolicyState::RUNNING) tryStartPolicy(); break;
-            case A::Standby:     if (state_ == PolicyState::RUNNING) enterStandby(); break;
             case A::EmergencyStop:
                 if (motorServo_.isActive()) motorServo_.enterDamping(0.0);
-                quit_.store(true);
+                quit_ = true;
                 break;
-            case A::Quit: quit_.store(true); break;
             case A::SetVelocity:
                 if (std::isfinite(ev.vx) && std::isfinite(ev.vy) && std::isfinite(ev.dyaw))
                 {
@@ -347,27 +315,20 @@ private:
 
     void updateTargets()
     {
-        if (state_ == PolicyState::NOT_READY) { hasTarget_ = false; return; }
+        if (state_ == PolicyState::NOT_READY) return;
         if (state_ == PolicyState::RESETTING)
         {
             const auto ev = resetTraj_.evaluate(pi_common::monotonicNowSec());
             if (ev.nonFiniteError) { disarm(true); return; }
             activeTarget_ = ev.targetPos;
-            hasTarget_ = true;
             if (ev.completed)
             {
                 state_ = PolicyState::STANDBY;
                 log_.line() << "[INFO] Reset complete -> STANDBY.\n";
-                if (!outputEnabled_ && cfg_.autoDryRun) tryStartPolicy();
             }
             return;
         }
-        if (state_ == PolicyState::STANDBY)
-        {
-            activeTarget_ = standingPose_;
-            hasTarget_ = true;
-            return;
-        }
+        if (state_ == PolicyState::STANDBY) { activeTarget_ = standingPose_; return; }
         if (!policyWorker_) return;
 
         policyWorker_->submit({joint_.q, joint_.dq, imu_.qw, imu_.qx, imu_.qy, imu_.qz,
@@ -375,7 +336,6 @@ private:
         try
         {
             if (auto latest = policyWorker_->latest()) activeTarget_ = latest->target;
-            hasTarget_ = true;
         }
         catch (const std::exception& e)
         {
@@ -387,9 +347,9 @@ private:
 
     void publishTargets()
     {
-        if (cfg_.publishRbtState && joint_.received) monitorPub_.publishState(joint_.q, joint_.dq, joint_.tau);
+        if (joint_.received) monitorPub_.publishState(joint_.q, joint_.dq, joint_.tau);
         monitorPub_.publishEnable(outputEnabled_, policyStateToString(state_), cmdVel_[0], cmdVel_[1], cmdVel_[2]);
-        if (!hasTarget_) return;
+        if (state_ == PolicyState::NOT_READY) return;
         monitorPub_.publishTarget(activeTarget_, policyStateToString(state_), !outputEnabled_);
         if (outputEnabled_ && !motorServo_.setTarget(activeTarget_)) disarm(true);
     }
@@ -405,13 +365,13 @@ private:
         motorServo_.shutdownBus();
     }
 
-    std::string configFile_, robotParamOverride_;
+    std::string configFile_;
     PolicyConfig cfg_;
     PolicyCore policyCore_;
     std::unique_ptr<pi_common::PolicyBackend> backend_;
     pi_common::JointResetTrajectory resetTraj_;
     std::vector<double> standingPose_, activeTarget_;
-    bool hasTarget_{false}, outputEnabled_{false};
+    bool outputEnabled_{false}, sensorsFresh_{false}, quit_{false};
     PolicyState state_{PolicyState::NOT_READY};
     std::array<double, 3> cmdVel_{0, 0, 0};
     pi_common::JointStateSnapshot joint_;
@@ -422,7 +382,6 @@ private:
     pi_common::MotorServo motorServo_;
     pi_common::ControlInputHub inputHub_;
     std::unique_ptr<Worker> policyWorker_;
-    std::atomic<bool> quit_{false};
 };
 
 } // namespace

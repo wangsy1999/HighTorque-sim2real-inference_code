@@ -51,16 +51,10 @@ sudo apt-get install -y build-essential cmake pkg-config libeigen3-dev libyaml-c
 ./pi joystick /dev/input/js0  # 只读检查手柄轴与按键
 ./pi read-only                # 只读检查电机与 IMU 健康度
 
-# 真机运行
-./pi base                     # 终端 1：常驻底座（BMS + OLED + IMU 转发 + 自动让位只读监控）
-./pi monitor                  # 终端 2：网页监控 http://<robot-ip>:8765
+# 真机运行（./pi real 未检测到 pi_base 时会自动拉起）
+./pi base                     # 终端 1（可选）：常驻底座（BMS + OLED + IMU 转发 + 空闲只读监控）
+./pi monitor                  # 终端 2（可选）：网页监控 http://<robot-ip>:8765
 ./pi real                     # 终端 3：RL 行走控制器（默认安全空跑 dry_run）
-
-# 外部命令行发送指令
-./pi cmd reset
-./pi cmd run
-./pi cmd vel 0.2 0.0 0.0
-./pi cmd stop
 
 # MuJoCo Sim2Sim 仿真验证
 ./pi sim
@@ -68,14 +62,14 @@ sudo apt-get install -y build-essential cmake pkg-config libeigen3-dev libyaml-c
 
 ### 控制操作与安全门禁（对齐 `g1_deploy`）
 
-| 操作 | 键盘 | 手柄 | UDP CLI |
-| --- | --- | --- | --- |
-| 空跑 / 实机复位 → `STANDBY` | `P` | `X` | `./pi cmd reset` |
-| 切换 `STANDBY` ↔ `RUNNING` | `R` | `A` | `./pi cmd toggle`（或 `run` / `standby`） |
-| 显式接管：进入实机阻尼等待 | `9` | `START` | `./pi cmd enable` |
-| 切回空跑（阻尼缓冲后卸力） | `0` | — | `./pi cmd disable` |
-| 速度调节（`RUNNING`） | `W/S/A/D/Q/E`、`X` 清零 | 左/右摇杆 | `./pi cmd vel 0.2 0.0 0.0` |
-| 阻尼停机并退出 | `Space` / `Ctrl+C` | `BACK` | `./pi cmd stop` |
+| 操作 | 键盘 | 手柄 |
+| --- | --- | --- |
+| 空跑 / 实机复位 → `STANDBY` | `P` | `X` |
+| 切换 `STANDBY` ↔ `RUNNING` | `R` | `A` |
+| 显式接管：进入实机阻尼等待 | `9` | `START` |
+| 切回空跑（阻尼缓冲后卸力） | `0` | — |
+| 速度调节（`RUNNING`） | `W/S/A/D/Q/E`、`X` 清零 | 左/右摇杆 |
+| 阻尼停机并退出 | `Space` / `Ctrl+C` | `BACK` |
 
 - 接管（`9/Start`）与进策略（`R/A`）前强制检查**摇杆已回中**；
 - 实机进入 `RUNNING` 前强制检查**实测关节角在站姿容差（`0.35 rad`）内（`nearPose`）**；
@@ -91,8 +85,7 @@ sudo apt-get install -y build-essential cmake pkg-config libeigen3-dev libyaml-c
 | 端口 | 方向 | 协议 | 用途 |
 | --- | --- | --- | --- |
 | `19870` | `pi_locomotion` / `pi_base` → `apps/monitor` | JSON | 网页监控遥测 |
-| `19871` | `./pi cmd` → `pi_locomotion` | UTF-8 文本 | 外部控制命令 |
 | `19872` | `pi_base` → `pi_locomotion` | 二进制 `ImuUdpPacket` | 高速 IMU 广播 |
-| `19873` | `pi_locomotion` ↔ `pi_base` | UDP RPC (`acquire`/`release`) | 电机串口总线互斥交接 |
+| `19873` | `pi_locomotion` ↔ `pi_base` | UDP RPC (`ping`/`acquire`/`release`) | 底座存活检测与电机总线交接 |
 
 更多细节参阅 [docs/monitoring_and_dry_run.md](docs/monitoring_and_dry_run.md)。

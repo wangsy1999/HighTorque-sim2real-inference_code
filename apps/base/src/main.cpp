@@ -68,37 +68,18 @@ int parseArgs(int argc, char** argv, BaseOptions& opts)
     for (int i = 1; i < argc; ++i)
     {
         const std::string arg(argv[i]);
-        auto nextVal = [&](const char* flag) -> std::string {
-            if (i + 1 >= argc) throw std::invalid_argument(std::string("Missing value for ") + flag);
-            return std::string(argv[++i]);
-        };
-        if (arg == "--config")               opts.configFile = nextVal("--config");
-        else if (arg == "--robot-param")     opts.robotParamFile = nextVal("--robot-param");
-        else if (arg == "--can-iface")       opts.canIface = nextVal("--can-iface");
-        else if (arg == "--oled-port")       opts.oledPort = nextVal("--oled-port");
-        else if (arg == "--imu-port")        opts.imuPort = nextVal("--imu-port");
-        else if (arg == "--imu-baud")        opts.imuBaud = static_cast<uint32_t>(std::stoul(nextVal("--imu-baud")));
-        else if (arg == "--monitor-host")    opts.monitorHost = nextVal("--monitor-host");
-        else if (arg == "--monitor-port")    opts.monitorPort = static_cast<uint16_t>(std::stoi(nextVal("--monitor-port")));
-        else if (arg == "--imu-udp-port")    opts.imuUdpPort = static_cast<uint16_t>(std::stoi(nextVal("--imu-udp-port")));
-        else if (arg == "--bus-ctrl-port")   opts.busCtrlPort = static_cast<uint16_t>(std::stoi(nextVal("--bus-ctrl-port")));
-        else if (arg == "--rate")            opts.readerRateHz = std::stod(nextVal("--rate"));
+        if (arg == "--config")
+        {
+            if (i + 1 >= argc) throw std::invalid_argument("Missing value for --config");
+            opts.configFile = argv[++i];
+        }
         else if (arg == "--no-power")        opts.enablePower = false;
         else if (arg == "--no-oled")         opts.enableOled = false;
         else if (arg == "--no-imu")          opts.enableImu = false;
         else if (arg == "--no-state-reader") opts.enableStateReader = false;
         else if (arg == "-h" || arg == "--help")
         {
-            std::printf(
-                "Usage: %s [--config JSON] [overrides...]\n"
-                "  --config <json>        Locomotion JSON config (provides hardware/runtime settings)\n"
-                "  --robot-param <yaml>   Override hardware.robot_param_path\n"
-                "  --can-iface <iface>    Override hardware.can_iface\n"
-                "  --oled-port <dev>      Override hardware.oled_port\n"
-                "  --imu-port <dev>       Override hardware.imu_port\n"
-                "  --imu-baud <baud>      Override hardware.imu_baud\n"
-                "  --no-power / --no-oled / --no-imu / --no-state-reader\n",
-                argv[0]);
+            std::printf("Usage: %s [--config JSON] [--no-power] [--no-oled] [--no-imu] [--no-state-reader]\n", argv[0]);
             return 1;
         }
         else
@@ -117,17 +98,16 @@ int parseArgs(int argc, char** argv, BaseOptions& opts)
     const auto hw = r.sub("hardware");
     const auto rt = r.sub("runtime");
 
-    if (opts.robotParamFile.empty()) opts.robotParamFile = hw.relPath("robot_param_path");
-    if (opts.canIface.empty())       hw.read("can_iface", opts.canIface);
-    if (opts.oledPort.empty())       hw.read("oled_port", opts.oledPort);
-    if (opts.imuPort.empty())        hw.read("imu_port", opts.imuPort);
-    if (opts.imuBaud == 0)           hw.read("imu_baud", opts.imuBaud);
+    opts.robotParamFile = hw.relPath("robot_param_path");
+    hw.read("can_iface", opts.canIface);
+    hw.read("oled_port", opts.oledPort);
+    hw.read("imu_port", opts.imuPort);
+    hw.read("imu_baud", opts.imuBaud);
 
-    if (opts.monitorHost.empty()) rt.read("monitor_host", opts.monitorHost);
-    if (opts.monitorPort == 0)    rt.readPort("monitor_port", opts.monitorPort);
-    if (opts.imuUdpPort == 0)     rt.readPort("imu_udp_port", opts.imuUdpPort);
-    if (opts.busCtrlPort == 0)    rt.readPort("bus_ctrl_port", opts.busCtrlPort);
-
+    rt.read("monitor_host", opts.monitorHost);
+    rt.readPort("monitor_port", opts.monitorPort);
+    rt.readPort("imu_udp_port", opts.imuUdpPort);
+    rt.readPort("bus_ctrl_port", opts.busCtrlPort);
     return 0;
 }
 

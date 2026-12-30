@@ -79,25 +79,6 @@ void testControlInputParsers()
     auto evX = parseKeyboardKey('x', true, curVel);
     CHECK(evX.action == ControlAction::SetVelocity && evX.vx == 0.0 && evX.vy == 0.0 && evX.dyaw == 0.0,
           "key 'x' zeroes cmd_vel");
-
-    std::string unknown;
-    CHECK(parseTextCommand("  ENABLE \n", &unknown).action == ControlAction::EnableReal, "cmd enable");
-    CHECK(parseTextCommand("dry_run", &unknown).action == ControlAction::DisableReal, "cmd dry_run");
-    CHECK(parseTextCommand("reset", &unknown).action == ControlAction::Reset, "cmd reset");
-    CHECK(parseTextCommand("run", &unknown).action == ControlAction::Run, "cmd run");
-    CHECK(parseTextCommand("standby", &unknown).action == ControlAction::Standby, "cmd standby");
-    CHECK(parseTextCommand("toggle", &unknown).action == ControlAction::ToggleRun, "cmd toggle");
-    CHECK(parseTextCommand("stop", &unknown).action == ControlAction::Quit, "cmd stop");
-
-    auto evVel = parseTextCommand("vel 0.25 -0.1 0.3", &unknown);
-    CHECK(evVel.action == ControlAction::SetVelocity &&
-              std::abs(evVel.vx - 0.25) < 1e-9 &&
-              std::abs(evVel.vy - (-0.1)) < 1e-9 &&
-              std::abs(evVel.dyaw - 0.3) < 1e-9,
-          "cmd vel parsing");
-
-    auto evBad = parseTextCommand("bogus_cmd", &unknown);
-    CHECK(evBad.action == ControlAction::None && unknown == "bogus_cmd", "unknown cmd captured");
 }
 
 void testImuFeedAndUdpLoopback()
@@ -163,7 +144,7 @@ void testImuFeedAndUdpLoopback()
             }
         }
     });
-    CHECK(pi_common::ensureBaseRunning("apps/locomotion/config/pi_locomotion.json", "", kTestBusPort, &err, 500),
+    CHECK(pi_common::ensureBaseRunning("apps/locomotion/config/pi_locomotion.json", kTestBusPort, &err, 500),
           "ensureBaseRunning succeeds when pi_base answers ping");
     stopMock.store(true);
     mockThread.join();

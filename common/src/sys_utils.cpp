@@ -40,7 +40,6 @@ std::string findRepoRoot(const char* argv0)
 }
 
 bool ensureBaseRunning(const std::string& configFile,
-                       const std::string& robotParamOverride,
                        uint16_t busCtrlPort,
                        std::string* errOut,
                        int timeoutMs)
@@ -68,12 +67,7 @@ bool ensureBaseRunning(const std::string& configFile,
         return false;
     }
 
-    std::vector<std::string> args = {baseBin, "--config", configFile, "--bus-ctrl-port", std::to_string(busCtrlPort)};
-    if (!robotParamOverride.empty())
-    {
-        args.push_back("--robot-param");
-        args.push_back(robotParamOverride);
-    }
+    std::vector<std::string> args = {baseBin, "--config", configFile};
 
     std::printf("[INFO] pi_base not detected on UDP %u; auto-starting %s (log: /tmp/pi_base.log)...\n",
                 busCtrlPort, baseBin.c_str());
