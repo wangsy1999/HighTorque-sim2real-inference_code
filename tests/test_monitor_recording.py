@@ -13,8 +13,8 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from monitor.csv_recorder import CsvRecorder
-from monitor.joint_monitor import DEFAULT_JOINT_NAMES, JointMonitor, read_ros_imu
+from apps.monitor.csv_recorder import CsvRecorder
+from apps.monitor.joint_monitor import DEFAULT_JOINT_NAMES, JointMonitor, load_config_defaults, read_ros_imu
 
 
 def make_sample(number=1):
@@ -241,7 +241,7 @@ class RecorderTests(unittest.TestCase):
 
     def test_start_refuses_low_disk_space(self):
         with patch(
-            "monitor.csv_recorder.shutil.disk_usage",
+            "apps.monitor.csv_recorder.shutil.disk_usage",
             return_value=SimpleNamespace(free=10 * 1024 * 1024),
         ):
             with self.assertRaises(OSError):

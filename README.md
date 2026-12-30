@@ -1,113 +1,98 @@
-# HighTorque Sim2Real RL Inference (Zero-ROS Standalone)
-# 高擎机电 Mini Pi 强化学习推理框架（零 ROS 独立原生版）
-
-[中文](#中文) | [English](#english)
+# HighTorque Mini Pi Sim2Real Deployment (`pi_deploy`)
+# 高擎机电 Mini Pi 强化学习推理框架（对齐 `g1_deploy` 架构 · 零 ROS 原生版）
 
 ---
 
-## 中文
+## 目录结构（除底层 `hardware/` 外全面对齐 `wangsy1999/g1_deploy`）
 
-### 项目简介
+```text
+.
+├── CMakeLists.txt             # 顶层统一 CMake（零 ROS / catkin）
+├── pi                         # 统一命令行入口（对齐 ./g1）
+├── hardware/                  # Mini Pi 底层硬件驱动（STM32 USB-CDC 电机、Yesense IMU、BMS、OLED、手柄）
+├── common/                    # 公共基础层（AsyncLog、LoopScheduler、PolicyWorker、ObservationHistory、
+│                              #   ControlSafety、ControlSignals、ResetTrajectory、JointMap、UDP、MonitorPublisher）
+├── apps/
+│   ├── locomotion/            # 行走策略控制器（对齐 apps/dwaq/：grouped JSON 配置、models/、options/policy/controller）
+│   ├── base/                  # 常驻底座守护进程（BMS + OLED + IMU 广播 + 自动让位只读电机监控）
+│   ├── monitor/               # 零依赖只读网页关节/IMU 监控与 CSV 录制
+│   └── simulation/            # MuJoCo Sim2Sim 验证（复用同一份纯 C++ PolicyCore）
+├── scripts/                   # 兼容转发脚本
+├── docs/
+└── tests/                     # C++ 与 Python 离线单元测试
+```
 
-本分支（`feat/no-ros-standalone`）是一个**完全不依赖 ROS / catkin** 的纯 C++17 / Python 强化学习 Sim2Real 推理与硬件控制栈，适用于高擎机电（HighTorque Robotics）Mini Pi 12-DoF 人形机器人（RK3588 + STM32H730 CANboard）。
+---
 
-所有硬件通信驱动均基于官方 [`livelybot_hardware_sdk`](https://github.com/HighTorque-Robotics/livelybot_hardware_sdk) 协议原生重写：
-
-- **电机驱动**（`hardware/motor_driver.{h,cpp}`）：POSIX 串口 `/dev/ttyACM*` @ 4,000,000 bps，`0xF7` + CRC8 + CRC16-CCITT 协议，支持自动 USB VID/PID 识别（`0xCAF1`/`0xCAE1`）及安全有界退出（彻底修复原 SDK 析构线程死锁）
-- **Yesense IMU 驱动**（`hardware/yesense_imu.{h,cpp}`）：串口 `/dev/ttyS7` @ 460800 bps，原生 `0x59 0x53` 帧解析与 ZYX 四元数输出
-- **Linux 手柄输入**（`hardware/joystick_input.{h,cpp}`）：直接读取 `/dev/input/js0`（`<linux/joystick.h>`），支持热插拔重连
-- **电池 BMS 采集**（`hardware/power_bms.{h,cpp}`）：Linux SocketCAN (`can0`) 直读电压/电流/温度
-- **串口 OLED 显示**（`hardware/oled_display.{h,cpp}`）：串口 `/dev/ttyS4` @ 115200 bps 显示实时电量与图标
-- **本地环回 UDP 通信**（`telemetry_udp.h`）：替代 ROS 话题/服务，连接常驻底座、RL 推理、网页监控与 CLI 命令工具
-- **只读网页监控与 CSV 录制**（`monitor/joint_monitor.py`）：仅依赖 Python 3 标准库
-- **MuJoCo Sim2Sim 验证**（`sim2sim/`）：复用同一份纯 C++ `PolicyCore`（`policy_core.{h,cpp}`）
-
-### 系统依赖
-
-无需安装任何 ROS 包，仅需标准 Linux 开发库：
+## 1. 系统依赖与编译
 
 ```bash
 sudo apt-get update
 sudo apt-get install -y build-essential cmake pkg-config libeigen3-dev libyaml-cpp-dev python3
+./pi build
 ```
 
-### 编译与离线测试
-
-```bash
-bash scripts/build.sh
-```
-
-- 在 **ARM64（RK3588）** 上自动启用 `-DPLATFORM_ARM` 并链接 `src/hightorque_rl_inference/lib/librknnrt.so`
-- 在 **x86_64 开发机** 上自动关闭 RKNN 链接，编译全部驱动/可执行文件并运行 C++ 协议单元测试（`ctest`）
-- Python 监控与录制单元测试：
+- **ARM64（RK3588）**：自动启用 `-DPLATFORM_ARM` 并链接 `librknnrt`
+- **x86_64 开发机**：自动关闭 RKNN 链接，编译全部模块并运行 C++ 单元测试（`ctest`）
+- 离线单元测试：
   ```bash
+  ./pi build
+  bash apps/simulation/build.sh
   python3 -m unittest discover -s tests -p 'test_*.py' -v
   ```
-- MuJoCo Sim2Sim 验证见 [sim2sim/README.md](sim2sim/README.md)
-
-### 真机运行流程
-
-1. **启动常驻底座守护进程**（电池 BMS + OLED 电量显示 + IMU 广播 + 自动让出总线的只读关节状态读取器）：
-   ```bash
-   bash scripts/run_base.sh
-   ```
-2. **启动只读网页监控**（浏览器访问 `http://<robot-ip>:8080`）：
-   ```bash
-   bash monitor/monitor.sh
-   ```
-3. **启动 RL 推理进程**（默认空跑 `dry_run: true`，自动向底座请求独占电机总线，退出时安全 `MODE_STOP` 并自动归还总线）：
-   ```bash
-   bash scripts/run_inference.sh
-   # 常用参数示例：--dry-run / --real / --auto-dry-run / --imu-source serial
-   ```
-4. **键盘 / 手柄 / UDP CLI 控制**：
-   - 终端按键：`e` 允许实机输出、`d` 切回空跑、`r` 复位到 STANDBY、`g` 切换 RUNNING/STANDBY、`Space` 急停卸力、`w/s/a/d/q/e` 或手柄摇杆发速度
-   - 外部命令行发送指令：
-     ```bash
-     bash scripts/send_cmd.sh reset
-     bash scripts/send_cmd.sh run
-     bash scripts/send_cmd.sh vel 0.2 0.0 0.0
-     bash scripts/send_cmd.sh stop
-     ```
-
-### 本地环回 UDP 端口约定（`127.0.0.1`）
-
-| 端口 | 方向 | 协议 | 用途 |
-|------|------|------|------|
-| `19870` | 推理 / state_reader -> `joint_monitor.py` | JSON | 网页监控遥测（关节角、速度、目标、IMU、状态机、错误） |
-| `19871` | `send_cmd.sh` -> `hightorque_rl_inference` | UTF-8 文本 | 外部控制命令（`enable`/`disable`/`reset`/`run`/`standby`/`stop`/`vel vx vy dyaw`） |
-| `19872` | `hightorque_robot_base` -> `hightorque_rl_inference` | 二进制 `ImuUdpPacket` | Yesense IMU 实时姿态与角速度广播 |
-| `19873` | `hightorque_rl_inference` <-> `hightorque_robot_base` | UDP RPC (`acquire`/`release`) | 电机 USB-CDC 总线互斥交接 |
-
-更多空跑、实机接管与监控细节请参阅 [docs/monitoring_and_dry_run.md](docs/monitoring_and_dry_run.md)。
 
 ---
 
-## English
-
-### Overview
-
-The `feat/no-ros-standalone` branch removes all ROS / catkin dependencies and provides a pure C++17 + Python standard-library Sim2Real stack for HighTorque Mini Pi 12-DoF humanoids (RK3588 + STM32H730 CANboard), natively implementing the protocols from [`livelybot_hardware_sdk`](https://github.com/HighTorque-Robotics/livelybot_hardware_sdk).
-
-### Build & Test
+## 2. 统一入口 `./pi`（对齐 `./g1`）
 
 ```bash
-sudo apt-get install -y build-essential cmake pkg-config libeigen3-dev libyaml-cpp-dev python3
-bash scripts/build.sh
-python3 -m unittest discover -s tests -p 'test_*.py' -v
+# 上机前自检（零力矩输出）
+./pi check                    # 离线验策略维度与零位目标
+./pi joystick /dev/input/js0  # 只读检查手柄轴与按键
+./pi read-only                # 只读检查电机与 IMU 健康度
+
+# 真机运行
+./pi base                     # 终端 1：常驻底座（BMS + OLED + IMU 转发 + 自动让位只读监控）
+./pi monitor                  # 终端 2：网页监控 http://<robot-ip>:8765
+./pi real                     # 终端 3：RL 行走控制器（默认安全空跑 dry_run）
+
+# 外部命令行发送指令
+./pi cmd reset
+./pi cmd run
+./pi cmd vel 0.2 0.0 0.0
+./pi cmd stop
+
+# MuJoCo Sim2Sim 仿真验证
+./pi sim
 ```
 
-### Run
+### 控制操作与安全门禁（对齐 `g1_deploy`）
 
-```bash
-# Terminal 1: resident base daemon (BMS + OLED + Yesense IMU + auto-yielding state reader)
-bash scripts/run_base.sh
+| 操作 | 键盘 | 手柄 | UDP CLI |
+| --- | --- | --- | --- |
+| 空跑 / 实机复位 → `STANDBY` | `P` | `X` | `./pi cmd reset` |
+| 切换 `STANDBY` ↔ `RUNNING` | `R` | `A` | `./pi cmd toggle`（或 `run` / `standby`） |
+| 显式接管：进入实机阻尼等待 | `9` | `START` | `./pi cmd enable` |
+| 切回空跑（阻尼缓冲后卸力） | `0` | — | `./pi cmd disable` |
+| 速度调节（`RUNNING`） | `W/S/A/D/Q/E`、`X` 清零 | 左/右摇杆 | `./pi cmd vel 0.2 0.0 0.0` |
+| 阻尼停机并退出 | `Space` / `Ctrl+C` | `BACK` | `./pi cmd stop` |
 
-# Terminal 2: read-only web monitor (http://<robot-ip>:8080)
-bash monitor/monitor.sh
+- 接管（`9/Start`）与进策略（`R/A`）前强制检查**摇杆已回中**；
+- 实机进入 `RUNNING` 前强制检查**实测关节角在站姿容差（`0.35 rad`）内（`nearPose`）**；
+- 神经网络推理运行在独立 `PolicyWorker` 邮箱线程中，带 **3 周期看门狗（60 ms）** 与实机超周期保护。
 
-# Terminal 3: RL inference (defaults to safe dry-run)
-bash scripts/run_inference.sh
-```
+---
 
-See [docs/monitoring_and_dry_run.md](docs/monitoring_and_dry_run.md) and [sim2sim/README.md](sim2sim/README.md) for full details.
+## 3. 配置与本地 UDP 端口约定（`127.0.0.1`）
+
+- 策略与硬件运行配置统一位于 [apps/locomotion/config/pi_locomotion.json](apps/locomotion/config/pi_locomotion.json)（与 `g1_locomotion.json` 同款 `observations` / `actions` / `commands` / `hardware` / `runtime` 分组结构）。
+- 底层电机拓扑参数位于 [hardware/config/12dof_STM32H730_pi_lubancat_params.yaml](hardware/config/12dof_STM32H730_pi_lubancat_params.yaml)。
+
+| 端口 | 方向 | 协议 | 用途 |
+| --- | --- | --- | --- |
+| `19870` | `pi_locomotion` / `pi_base` → `apps/monitor` | JSON | 网页监控遥测 |
+| `19871` | `./pi cmd` → `pi_locomotion` | UTF-8 文本 | 外部控制命令 |
+| `19872` | `pi_base` → `pi_locomotion` | 二进制 `ImuUdpPacket` | 高速 IMU 广播 |
+| `19873` | `pi_locomotion` ↔ `pi_base` | UDP RPC (`acquire`/`release`) | 电机串口总线互斥交接 |
+
+更多细节参阅 [docs/monitoring_and_dry_run.md](docs/monitoring_and_dry_run.md)。

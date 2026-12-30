@@ -1,0 +1,69 @@
+{
+  "reset_seconds": 3.0,
+  "policy_path": "../models/mini_pi_locomotion_20261226_rk3588.rknn",
+  "num_actions": 12,
+  "step_dt": 0.02,
+  "sim_dt": 0.005,
+  "decimation": 4,
+  "pd_ctrl_freq": 500.0,
+  "history_order": "term",
+  "history_backfill": true,
+  "joint_names": [
+    "l_hip_pitch", "l_hip_roll", "l_thigh", "l_calf", "l_ankle_pitch", "l_ankle_roll",
+    "r_hip_pitch", "r_hip_roll", "r_thigh", "r_calf", "r_ankle_pitch", "r_ankle_roll"
+  ],
+  "joint_ids_map": [0, 6, 1, 7, 2, 8, 3, 9, 4, 10, 5, 11],
+  "joint_direction": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+  "default_joint_pos": [-0.25, -0.25, 0.0, 0.0, 0.0, 0.0, 0.65, 0.65, -0.40, -0.40, 0.0, 0.0],
+  "stiffness": [50.0, 40.0, 30.0, 50.0, 40.0, 20.0, 50.0, 40.0, 30.0, 50.0, 40.0, 20.0],
+  "damping": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+  "commands": {
+    "base_velocity": {
+      "ranges": {
+        "lin_vel_x": [-0.30, 0.60],
+        "lin_vel_y": [-0.30, 0.30],
+        "ang_vel_z": [-0.50, 0.50]
+      }
+    }
+  },
+  "actions": {
+    "JointPositionAction": {
+      "scale": 0.25,
+      "standby_scale": 0.0,
+      "raw_clip": 100.0,
+      "clip_output_lower": [-1.25, -0.45, -0.65, -0.65, -1.15, -0.40, -1.25, -0.45, -0.65, -0.65, -1.15, -0.40],
+      "clip_output_upper": [ 0.75,  0.45,  0.65,  1.95,  0.35,  0.40,  0.75,  0.45,  0.65,  1.95,  0.35,  0.40]
+    }
+  },
+  "observations": {
+    "clip": 0.0,
+    "history_length": 5,
+    "base_ang_vel": { "scale": 0.2 },
+    "projected_gravity": { "scale": 1.0 },
+    "velocity_commands": { "lin_scale": 1.0, "ang_scale": 1.0 },
+    "joint_pos_rel": { "scale": 1.0 },
+    "joint_vel_rel": { "scale": 0.05 },
+    "last_action": { "scale": 1.0 },
+    "gait_phase": { "enabled": true, "period": 0.6 }
+  },
+  "hardware": {
+    "robot_param_path": "../../../hardware/config/12dof_STM32H730_pi_lubancat_params.yaml",
+    "map_index": [5, 4, 3, 2, 1, 0, 11, 10, 9, 8, 7, 6],
+    "motor_direction": [1, 1, -1, -1, 1, 1, -1, 1, -1, 1, -1, 1],
+    "max_reset_speed": 0.50,
+    "stop_kd": 1.0,
+    "tilt_protect_enable": true,
+    "max_tilt_rad": 0.80,
+    "fault_protect_enable": false,
+    "startup_timeout_s": 10.0,
+    "state_timeout_ms": 500
+  },
+  "runtime": {
+    "dry_run": true,
+    "allow_real_output": true,
+    "auto_dry_run": false,
+    "enable_keyboard": true,
+    "joy_vel_enable": true,
+    "publish_rbt_state": true
+  }
+}

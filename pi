@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Unified Mini Pi entry point (modeled on wangsy1999/g1_deploy ./g1).
+set -euo pipefail
+
+repo_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+locomotion_bin="$repo_dir/build/pi_locomotion"
+base_bin="$repo_dir/build/pi_base"
+default_config="$repo_dir/apps/locomotion/config/pi_locomotion.json"
+default_hw_yaml="$repo_dir/hardware/config/12dof_STM32H730_pi_lubancat_params.yaml"
+
+usage() {
+    cat <<'HELP'
+Usage:
+  ./pi check [options]            Offline policy verification (no hardware)
+  ./pi joystick [DEVICE]          Read-only joystick diagnostic (default: /dev/input/js0)
+  ./pi read-only [options]        Read-only hardware check (IMU + motors, zero torque)
+  ./pi real [options]             Hardware locomotion control (starts in safe DRY-RUN)
+  ./pi sim [options]              MuJoCo Sim2Sim verification (apps/simulation/run.sh)
+  ./pi base [options]             Resident base daemon (BMS + OLED + IMU + read-only monitor)
+  ./pi monitor [HOST] [PORT]      Read-only web joint & IMU monitor (default: 0.0.0.0 8765)
+  ./pi cmd <command...>           Send UDP control command (reset|run|enable|vel vx vy dyaw|stop)
+  ./pi build [cmake args...]      Build C++ binaries and run offline unit tests
+  ./pi help                       Show this help
+
+Hardware control workflow (aligned with g1_deploy):
+  Dry-run preview : P -> wait -> R (motors stay relaxed)
+  Real handover   : center sticks -> 9/Start -> P -> wait -> R
+  Emergency stop  : Space / Ctrl+C / Joystick BACK
+HELP
+}
+
+if (($# == 0)); then usage; exit 0; fi
+if [[ "$1" == locomotion ]]; then
+    shift
+    if (($# == 0)); then usage; exit 0; fi
+fi
+
+mode="$1"; shift
+case "$mode" in
+    help|-h|--help)
+        usage
+        exit 0
+        ;;
+    build)
+        exec bash "$repo_dir/scripts/build.sh" "$@"
+        ;;
+    sim)
+        exec bash "$repo_dir/apps/simulation/run.sh" "$@"
+        ;;
+    monitor)
+        exec bash "$repo_dir/apps/monitor/monitor.sh" "$@"
+        ;;
+    cmd)
+        exec bash "$repo_dir/scripts/send_cmd.sh" "$@"
+        ;;
+    base)
+        [[ -x "$base_bin" ]] || { echo "Missing executable: $base_bin (run: ./pi build)" >&2; exit 1; }
+        exec "$base_bin" --config "$default_config" --robot-param "$default_hw_yaml" "$@"
+        ;;
+    check)
+        [[ -x "$locomotion_bin" ]] || { echo "Missing executable: $locomotion_bin (run: ./pi build)" >&2; exit 1; }
+        exec "$locomotion_bin" --check-policy --config "$default_config" "$@"
+        ;;
+    joystick)
+        [[ -x "$locomotion_bin" ]] || { echo "Missing executable: $locomotion_bin (run: ./pi build)" >&2; exit 1; }
+        exec "$locomotion_bin" --check-joystick --joystick "${1:-/dev/input/js0}"
+        ;;
+    read-only)
+        [[ -x "$locomotion_bin" ]] || { echo "Missing executable: $locomotion_bin (run: ./pi build)" >&2; exit 1; }
+        exec "$locomotion_bin" --read-only --config "$default_config" --robot-param "$default_hw_yaml" "$@"
+        ;;
+    real|run)
+        [[ -x "$locomotion_bin" ]] || { echo "Missing executable: $locomotion_bin (run: ./pi build)" >&2; exit 1; }
+        exec "$locomotion_bin" --config "$default_config" --robot-param "$default_hw_yaml" "$@"
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac

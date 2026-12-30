@@ -1,0 +1,44 @@
+#pragma once
+
+#include "pi_common/monitor_publisher.h"
+
+#include <atomic>
+#include <mutex>
+#include <string>
+#include <thread>
+
+namespace pi_base
+{
+
+class ReadOnlyMotorMonitor
+{
+public:
+    ReadOnlyMotorMonitor(std::string configFile,
+                         std::string robotParamFile,
+                         const pi_common::MonitorPublisher* monitorPub,
+                         double rateHz = 50.0);
+    ~ReadOnlyMotorMonitor();
+
+    ReadOnlyMotorMonitor(const ReadOnlyMotorMonitor&) = delete;
+    ReadOnlyMotorMonitor& operator=(const ReadOnlyMotorMonitor&) = delete;
+
+    bool isRunning() const;
+    void startIfNeeded();
+    void stop();
+
+private:
+    void runLoop();
+
+    std::string configFile_;
+    std::string robotParamFile_;
+    const pi_common::MonitorPublisher* monitorPub_{nullptr};
+    double rateHz_{50.0};
+
+    mutable std::mutex mutex_;
+    std::thread worker_;
+    std::atomic<bool> stopRequested_{false};
+    std::atomic<bool> active_{false};
+    double lastStartAttemptSec_{0.0};
+};
+
+} // namespace pi_base

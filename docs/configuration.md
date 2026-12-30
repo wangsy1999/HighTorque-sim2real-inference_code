@@ -140,12 +140,6 @@ These parameters scale raw sensor readings before feeding to the policy:
 - **Description**: Maps policy joint order to actual motor order
 - **Usage**: `actual_motor[i] = policy_joint[map_index[i]]`
 
-#### `urdf_dof_pos_offset`
-- **Type**: Array of 12 floats
-- **Default**: `[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]`
-- **Description**: Offset between URDF zero position and actual motor zero position
-- **Usage**: Compensates for calibration differences
-
 ---
 
 ## Tuning Tips
@@ -164,7 +158,7 @@ These parameters scale raw sensor readings before feeding to the policy:
 1. **Update `motor_direction`**: Match your robot's motor mounting
 2. **Update `map_index`**: Match your robot's joint ordering
 3. **Update action limits**: Match your robot's physical joint ranges
-4. **Recalibrate `urdf_dof_pos_offset`**: If your robot uses different zero positions
+4. **Update `default_joint_pos`**: Match your robot's nominal standing pose in mechanical zero coordinates
 
 ---
 
@@ -333,12 +327,6 @@ Load different configs by modifying the launch file:
 - **描述**：将策略关节顺序映射到实际电机顺序
 - **用法**：`actual_motor[i] = policy_joint[map_index[i]]`
 
-#### `urdf_dof_pos_offset`
-- **类型**：12个浮点数的数组
-- **默认值**：`[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]`
-- **描述**：URDF 零位置与实际电机零位置之间的偏移
-- **用法**：补偿校准差异
-
 ---
 
 ## 调优提示
@@ -357,7 +345,7 @@ Load different configs by modifying the launch file:
 1. **更新 `motor_direction`**：匹配您机器人的电机安装
 2. **更新 `map_index`**：匹配您机器人的关节顺序
 3. **更新动作限制**：匹配您机器人的物理关节范围
-4. **重新校准 `urdf_dof_pos_offset`**：如果您的机器人使用不同的零位置
+4. **更新 `default_joint_pos`**：匹配机械零位坐标系下的标准站立姿态
 
 ---
 
