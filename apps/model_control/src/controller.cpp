@@ -605,7 +605,10 @@ private:
             if (joint_.received) monitorPub_.publishState(joint_.q, joint_.dq, joint_.tau);
             monitorPub_.publishEnable(outputEnabled_ && !armedWaitReset_, st,
                                       desired_.desired_vx, desired_.desired_vy, desired_.desired_yaw);
-            monitorPub_.publishTarget(targetPosRbt_, st, !(outputEnabled_ && !armedWaitReset_));
+            monitorPub_.publishTarget(targetPosRbt_, st, !(outputEnabled_ && !armedWaitReset_),
+                                      targetVelRbt_, targetTauRbt_);
+            hightorque_hw::JoystickState joy;
+            if (joyConnected_ && joystick_.getState(joy)) monitorPub_.publishJoy(joy.axes);
         }
 
         if (!joint_.motorOnline.empty() && (now - lastOledPushSec_) >= 0.2)

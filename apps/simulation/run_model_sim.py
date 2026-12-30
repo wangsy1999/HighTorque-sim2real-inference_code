@@ -10,6 +10,7 @@ LIPM/DCM walk + Wrench QP, single-support WBC-QP, sin/IK test) inside MuJoCo.
 
 Examples:
     ./pi model-control sim
+    ./pi model-control sim --console
     ./pi model-control sim --monitor
     ./pi model-control sim --headless --auto-mode walk --vx 0.15 --duration 3
 """
@@ -29,6 +30,8 @@ import termios
 import time
 import tty
 
+# Preserve native Wayland for Qt before selecting X11 for MuJoCo.
+CONSOLE_ENV = os.environ.copy()
 if (
     os.environ.get("DISPLAY")
     and os.environ.get("WAYLAND_DISPLAY")
@@ -348,7 +351,10 @@ def main():
     parser.add_argument("--integrator", choices=["implicitfast", "implicit", "RK4", "euler"], default="implicitfast")
     parser.add_argument("--headless", action="store_true")
     parser.add_argument("--no-hold", action="store_true", help="Let robot fall freely before activation")
-    parser.add_argument("--monitor", action="store_true", help="Also launch read-only web monitor (:8765)")
+    display = parser.add_mutually_exclusive_group()
+    display.add_argument("--console", action=argparse.BooleanOptionalAction, default=None,
+                         help="Launch the PyQt5 console (default with the graphical simulator)")
+    display.add_argument("--monitor", action="store_true", help="Also launch read-only web monitor (:8765)")
     parser.add_argument("--auto-mode", choices=list(MODE_MAP.keys()), default=None,
                         help="Automatically run reset (1.2s) then switch to this mode")
     parser.add_argument("--vx", type=float, default=0.0)
@@ -356,6 +362,9 @@ def main():
     parser.add_argument("--dyaw", type=float, default=0.0)
     parser.add_argument("--duration", type=float, default=0.0, help="Stop after N sim seconds (0=infinite)")
     args = parser.parse_args()
+
+    if args.console is None:
+        args.console = not args.headless and not args.monitor
 
     cfg = json.loads(args.config.read_text(encoding="utf-8"))
     control_hz = float(cfg.get("control_frequency", 250.0))
@@ -398,10 +407,21 @@ def main():
     try:
         cmd_sock.bind(("127.0.0.1", cmd_port))
         cmd_bound = True
-    except OSError:
+    except OSError as exc:
+        if args.console:
+            parser.error(f"Cannot bind command port {cmd_port}: {exc}")
         cmd_bound = False
 
     mon_proc = None
+    console_proc = None
+    if args.console:
+        if mon_host not in ("localhost", "127.0.0.1"):
+            parser.error("--console requires a local runtime.monitor_host")
+        print("[sim] Starting PyQt5 Console...", flush=True)
+        console_proc = subprocess.Popen(
+            ["bash", str(ROOT_DIR / "scripts/run_console.sh"), "--config", str(args.config.resolve())],
+            start_new_session=True, env=CONSOLE_ENV,
+        )
     if args.monitor:
         mon_script = ROOT_DIR / "apps" / "monitor" / "joint_monitor.py"
         if mon_script.exists():
@@ -436,11 +456,11 @@ def main():
 
     def handle_cmd(token: str):
         nonlocal enabled, armed_wait_reset, mode, stop_flag
-        parts = token.strip().split()
+        parts = ["stop"] if token == " " else token.strip().split()
         if not parts:
             return
         c = parts[0].lower()
-        if c in (" ", "stop", "esc"):
+        if c in ("stop", "esc"):
             stop_flag = True
         elif c in ("9", "enable"):
             enabled = True
@@ -597,13 +617,19 @@ def main():
                 mujoco.mj_forward(plant.model, plant.data)
 
             if step_idx % mon_decim == 0:
+                if console_proc is not None and console_proc.poll() is not None:
+                    if console_proc.returncode:
+                        print(f"[sim] Console exited ({console_proc.returncode}). Run ./pi console for details.",
+                              file=sys.stderr)
+                    console_proc = None
                 st_name = f"{'ACTIVE' if active else 'DRYRUN'}_{MODE_NAMES.get(mode, 'UNK')}"
                 for payload in (
                     {"type": "state", "q": zjt_to_rbt(q).tolist(), "dq": zjt_to_rbt(dq).tolist(), "tau": zjt_to_rbt(tau).tolist()},
                     {"type": "imu", "quat": quat.tolist(), "gyro": gyro.tolist(), "accel": accel.tolist()},
                     {"type": "enable", "enabled": active, "state": st_name,
                      "cmd_vel": [float(desired[0]), float(desired[1]), float(desired[8])]},
-                    {"type": "target" if active else "dry_target", "state": st_name, "q": zjt_to_rbt(tq).tolist()},
+                    {"type": "target" if active else "dry_target", "state": st_name, "q": zjt_to_rbt(tq).tolist(),
+                     "dq": zjt_to_rbt(tdq).tolist(), "tau": zjt_to_rbt(ttau).tolist()},
                 ):
                     try:
                         mon_sock.sendto(json.dumps(payload).encode("utf-8"), (mon_host, mon_port))
@@ -613,9 +639,9 @@ def main():
             step_idx += 1
             sim_time = step_idx / args.physics_hz
 
-            if viewer is not None:
-                if step_idx % 16 == 0:
-                    viewer.sync()
+            if viewer is not None and step_idx % 16 == 0:
+                viewer.sync()
+            if viewer is not None or args.console:
                 sleep_dt = sim_time - (time.monotonic() - t_wall_start)
                 if sleep_dt > 0.0:
                     time.sleep(sleep_dt)

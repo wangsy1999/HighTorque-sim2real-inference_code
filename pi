@@ -21,7 +21,8 @@ Usage:
   ./pi real [options]             Hardware RL locomotion control (starts in safe DRY-RUN)
   ./pi sim [options]              MuJoCo RL Sim2Sim verification (apps/simulation/run.sh)
   ./pi model-control <subcmd>     Non-RL model control (aliases: mc, wbc):
-       check | read-only | joystick | real | sim
+       check | read-only | joystick | real | sim [--no-console] | console
+  ./pi console [options]          PyQt5 model control console (UDP)
   ./pi base [options]             Resident base daemon (BMS + OLED + IMU + read-only monitor)
   ./pi monitor [HOST] [PORT]      Read-only web joint & IMU monitor (default: 0.0.0.0 8765)
   ./pi build [cmake args...]      Build C++ binaries and run offline unit tests
@@ -41,9 +42,10 @@ if [[ "$1" == "model-control" || "$1" == "mc" || "$1" == "wbc" ]]; then
     if (($# > 0)); then shift; fi
     case "$sub" in
         help|-h|--help)
-            echo "Usage: ./pi model-control <check|read-only|joystick|real|sim> [options]"
+            echo "Usage: ./pi model-control <check|read-only|joystick|real|sim|console> [options]"
             exit 0
             ;;
+        console) exec bash "$repo_dir/scripts/run_console.sh" "$@" ;;
         sim)
             exec bash "$repo_dir/apps/simulation/run_model.sh" "$@"
             ;;
@@ -68,7 +70,7 @@ if [[ "$1" == "model-control" || "$1" == "mc" || "$1" == "wbc" ]]; then
             exec "$model_control_bin" --config "$model_control_config" "$@"
             ;;
         *)
-            echo "Unknown model-control subcommand: $sub (expected: check|read-only|joystick|real|sim)" >&2
+            echo "Unknown model-control subcommand: $sub (expected: check|read-only|joystick|real|sim|console)" >&2
             exit 2
             ;;
     esac
@@ -91,6 +93,7 @@ case "$mode" in
     sim)
         exec bash "$repo_dir/apps/simulation/run.sh" "$@"
         ;;
+    console) exec bash "$repo_dir/scripts/run_console.sh" "$@" ;;
     monitor)
         exec bash "$repo_dir/apps/monitor/monitor.sh" "$@"
         ;;

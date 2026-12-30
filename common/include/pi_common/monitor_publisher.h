@@ -51,12 +51,24 @@ public:
         sender_.sendText(oss.str());
     }
 
-    void publishTarget(const std::vector<double>& q, const std::string& stateName, bool dryRun) const
+    void publishTarget(const std::vector<double>& q, const std::string& stateName, bool dryRun,
+                       const std::vector<double>& dq = {}, const std::vector<double>& tau = {}) const
     {
         std::ostringstream oss;
         oss << "{\"type\":\"" << (dryRun ? "dry_target" : "target")
             << "\",\"state\":\"" << stateName << "\",\"q\":";
         appendArray(oss, q);
+        if (!dq.empty()) { oss << ",\"dq\":"; appendArray(oss, dq); }
+        if (!tau.empty()) { oss << ",\"tau\":"; appendArray(oss, tau); }
+        oss << "}";
+        sender_.sendText(oss.str());
+    }
+
+    void publishJoy(const std::vector<float>& axes) const
+    {
+        std::ostringstream oss;
+        oss << "{\"type\":\"joy\",\"axes\":";
+        appendArray(oss, axes);
         oss << "}";
         sender_.sendText(oss.str());
     }
@@ -90,7 +102,8 @@ public:
 private:
     static double safeNum(double v) { return std::isfinite(v) ? v : 0.0; }
 
-    static void appendArray(std::ostringstream& oss, const std::vector<double>& vals)
+    template <typename T>
+    static void appendArray(std::ostringstream& oss, const std::vector<T>& vals)
     {
         oss << "[";
         for (size_t i = 0; i < vals.size(); ++i)
