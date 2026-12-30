@@ -1,38 +1,38 @@
 # ROS-Independent MuJoCo Sim2Sim (Shared C++ PolicyCore + `uv`)
 
-本目录提供**完全不依赖 ROS、也不依赖 conda** 的 Mini Pi 12-DoF MuJoCo Sim2Sim 验证工具，底层直接编译并调用与实机 ROS 节点**完全同源的 C++ 核心库** `PolicyCore`（`src/hightorque_rl_inference/src/policy_core.cpp`），统一复用：
-- 同一份 YAML 配置（`src/hightorque_rl_inference/config_example.yaml`）
+本目录提供**完全不依赖 ROS、也不依赖 conda** 的 Mini Pi 12-DoF MuJoCo Sim2Sim 验证工具，底层直接编译并调用与实机控制器**完全同源的 C++ 核心库** `PolicyCore`（`apps/locomotion/src/policy.cpp`），统一复用：
+- 同一份 JSON 配置（`apps/locomotion/config/pi_locomotion.json`）
 - 同一份观测构建、47×5 `term-major` 历史堆叠与 `history_backfill`
-- 同一份 `smoothstep` 平滑复位、状态机、`policy_to_rbt_map`、`action_scale`、倾角保护与 PD 力矩计算
-- 对应的 `.onnx` 策略（自动匹配 `policy_name` 同名 `.onnx`，或通过 `--onnx` 指定）
+- 同一份 `smoothstep` 平滑复位、`joint_ids_map`、`action_scale` 与倾角保护
+- 对应的 `.onnx` 策略（自动匹配 `policy_path` 同名 `.onnx`，或通过 `--onnx` 指定）
 
 ## 1. 首次准备环境（纯 `uv`，无需 conda / ROS）
 
 ```bash
 # 1) 编译纯 C++ 核心库并运行 C++ 单元测试
-bash sim2sim/build.sh
+bash apps/simulation/build.sh
 
-# 2) 创建独立 uv 虚拟环境（sim2sim/.venv）
-uv sync --project sim2sim
+# 2) 创建独立 uv 虚拟环境（apps/simulation/.venv）
+uv sync --project apps/simulation
 ```
 
 ## 2. 启动 Sim2Sim
 
 ```bash
 # 默认：交互式手动控制（机器人以站立 STANDBY 姿态启动，直接在 3D 窗口按键控制）
-bash sim2sim/run.sh
+./pi sim
 
 # 手动控制 + 免 ROS 网页关节与 IMU 监控（浏览器访问 http://127.0.0.1:8765/，支持 CSV 录制）
-bash sim2sim/run.sh --monitor
+./pi sim --monitor
 
 # 自动进入 RUNNING 并以 0.3 m/s 行走
-bash sim2sim/run.sh --auto-run --vx 0.3
+./pi sim --auto-run --vx 0.3
 
 # 无头模式快速回归验证 10 秒
-bash sim2sim/run.sh --headless --auto-run --vx 0.3 --duration 10
+./pi sim --headless --auto-run --vx 0.3 --duration 10
 ```
 
-> 说明：`sim2sim/run.sh` 在 Wayland + XWayland 桌面下会自动优先走 X11，避免 GLFW Wayland `libdecor` 与窗口定位告警（如需强制 Wayland 可设 `SIM2SIM_USE_WAYLAND=1`）。
+> 说明：`apps/simulation/run.sh` 在 Wayland + XWayland 桌面下会自动优先走 X11，避免 GLFW Wayland `libdecor` 与窗口定位告警（如需强制 Wayland 可设 `SIM2SIM_USE_WAYLAND=1`）。
 
 ## 3. 手动控制按键说明
 

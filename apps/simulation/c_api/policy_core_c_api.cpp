@@ -3,6 +3,8 @@
 #include "pi_locomotion_policy.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <exception>
 #include <string>
 #include <vector>
 
@@ -37,6 +39,11 @@ ht_policy_handle_t ht_policy_create(const char* config_path)
     {
         auto cfg = pi_locomotion::PolicyConfig::loadFromFile(config_path);
         return static_cast<ht_policy_handle_t>(new PolicyHandleImpl(cfg));
+    }
+    catch (const std::exception& e)
+    {
+        std::fprintf(stderr, "[PolicyCore] %s\n", e.what());
+        return nullptr;
     }
     catch (...)
     {
