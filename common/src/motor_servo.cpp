@@ -32,11 +32,16 @@ bool MotorServo::start(const MotorServoConfig& cfg, std::atomic<bool>* externalQ
     targetRbtPos_ = cfg_.initialTargetRbtPos;
 
     std::string reply;
-    if (udpRequestReply(cfg_.busCtrlPort, "acquire", reply, 2500))
+    if (!udpRequestReply(cfg_.busCtrlPort, "acquire", reply, 2500) || reply.rfind("ok:", 0) != 0)
     {
-        acquiredBusFromBase_ = true;
-        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        if (errOut)
+        {
+            *errOut = "Failed to acquire motor bus from pi_base on UDP " + std::to_string(cfg_.busCtrlPort);
+        }
+        return false;
     }
+    acquiredBusFromBase_ = true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(120));
 
     rb_ = std::make_unique<hightorque_hw::MotorRobot>();
     std::string err;

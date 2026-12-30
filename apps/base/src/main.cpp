@@ -174,6 +174,14 @@ int main(int argc, char** argv)
         canCounts[i] = static_cast<int>(hwCfg.canboards[0].ports[i].motors.size());
     }
 
+    pi_common::UdpReceiver busCtrl;
+    if (!busCtrl.bind(opts.busCtrlPort, "127.0.0.1"))
+    {
+        std::fprintf(stderr, "[pi_base] Error: Could not bind bus control UDP port %u (is another pi_base already running?)\n",
+                     opts.busCtrlPort);
+        return 1;
+    }
+
     std::printf("=== HighTorque Mini Pi Base Daemon (0-ROS Native C++) ===\n");
 
     pi_common::MonitorPublisher monitorPub;
@@ -242,12 +250,6 @@ int main(int argc, char** argv)
 
     pi_base::ReadOnlyMotorMonitor motorMonitor(opts.configFile, opts.robotParamFile, &monitorPub, opts.readerRateHz);
 
-    pi_common::UdpReceiver busCtrl;
-    if (!busCtrl.bind(opts.busCtrlPort, "127.0.0.1"))
-    {
-        std::fprintf(stderr, "[pi_base] WARN: Could not bind bus control UDP port %u\n", opts.busCtrlPort);
-    }
-
     double pausedUntilSec = 0.0;
     double lastInferenceSeenSec = 0.0;
     double lastOledTickSec = 0.0;
@@ -268,7 +270,11 @@ int main(int argc, char** argv)
             {
                 reqBuf[n] = '\0';
                 const std::string req(reqBuf, static_cast<size_t>(n));
-                if (req.find("acquire") == 0)
+                if (req.find("ping") == 0)
+                {
+                    busCtrl.replyTo(peer, "ok:pong");
+                }
+                else if (req.find("acquire") == 0)
                 {
                     pausedUntilSec = pi_common::monotonicNowSec() + 4.0;
                     motorMonitor.stop();

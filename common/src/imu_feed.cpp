@@ -1,14 +1,12 @@
 #include "pi_common/imu_feed.h"
 #include "pi_common/sys_utils.h"
 
-#include <chrono>
 #include <cmath>
-#include <cstdio>
 
 namespace pi_common
 {
 
-bool ImuFeed::ingestSample(const hightorque_hw::ImuSample& s, bool relay)
+bool ImuFeed::ingestSample(const hightorque_hw::ImuSample& s)
 {
     if (!s.valid || !std::isfinite(s.qw) || !std::isfinite(s.qx) || !std::isfinite(s.qy) || !std::isfinite(s.qz) ||
         !std::isfinite(s.gxRadS) || !std::isfinite(s.gyRadS) || !std::isfinite(s.gzRadS))
@@ -27,11 +25,8 @@ bool ImuFeed::ingestSample(const hightorque_hw::ImuSample& s, bool relay)
         pgz = 2.0 * (x * x + y * y) - 1.0;
     }
 
-    {
-        std::lock_guard<std::mutex> lk(mutex_);
-        latest_ = {true, monotonicNowSec(), s.qw, s.qx, s.qy, s.qz, s.gxRadS, s.gyRadS, s.gzRadS, pgx, pgy, pgz};
-    }
-    if (relay && relayCb_) relayCb_(s);
+    std::lock_guard<std::mutex> lk(mutex_);
+    latest_ = {true, monotonicNowSec(), s.qw, s.qx, s.qy, s.qz, s.gxRadS, s.gyRadS, s.gzRadS, pgx, pgy, pgz};
     return true;
 }
 
@@ -46,53 +41,27 @@ void ImuFeed::udpLoop()
                                        pkt.rollRad, pkt.pitchRad, pkt.yawRad,
                                        pkt.gxRadS, pkt.gyRadS, pkt.gzRadS,
                                        pkt.axMS2, pkt.ayMS2, pkt.azMS2, true};
-            ingestSample(s, false);
+            ingestSample(s);
         }
     }
 }
 
-bool ImuFeed::start(const ImuFeedConfig& cfg, std::atomic<bool>* externalQuit,
-                    RelayCallback relayCb, std::string* errOut)
+bool ImuFeed::start(uint16_t udpPort, std::atomic<bool>* externalQuit, std::string* errOut)
 {
     stop();
     externalQuit_ = externalQuit;
-    relayCb_ = std::move(relayCb);
     {
         std::lock_guard<std::mutex> lk(mutex_);
         latest_ = ImuSnapshot{};
     }
 
-    if (cfg.source == "auto" || cfg.source == "udp")
+    if (!udp_.bind(udpPort, "127.0.0.1"))
     {
-        if (udp_.bind(cfg.udpPort, "127.0.0.1"))
-        {
-            udpRunning_.store(true);
-            udpThread_ = std::thread(&ImuFeed::udpLoop, this);
-            if (cfg.source == "udp") return true;
-            for (int i = 0; i < 40 && !(externalQuit_ && externalQuit_->load()); ++i)
-            {
-                ImuSnapshot snap;
-                if (getLatest(snap)) return true;
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
-            udpRunning_.store(false);
-            if (udpThread_.joinable()) udpThread_.join();
-            udp_.close();
-        }
-        else if (cfg.source == "udp")
-        {
-            if (errOut) *errOut = "Failed to bind IMU UDP port " + std::to_string(cfg.udpPort);
-            return false;
-        }
-    }
-
-    std::string serErr;
-    if (!serial_.start(cfg.serialPort, cfg.baudrate,
-                       [this](const hightorque_hw::ImuSample& s) { ingestSample(s, true); }, &serErr))
-    {
-        if (errOut) *errOut = "Failed to open Yesense IMU " + cfg.serialPort + ": " + serErr;
+        if (errOut) *errOut = "Failed to bind IMU UDP port " + std::to_string(udpPort);
         return false;
     }
+    udpRunning_.store(true);
+    udpThread_ = std::thread(&ImuFeed::udpLoop, this);
     return true;
 }
 
@@ -101,7 +70,6 @@ void ImuFeed::stop()
     udpRunning_.store(false);
     if (udpThread_.joinable()) udpThread_.join();
     udp_.close();
-    serial_.stop();
 }
 
 bool ImuFeed::getLatest(ImuSnapshot& out) const

@@ -8,6 +8,7 @@
 #include "pi_common/policy_backend.h"
 #include "pi_common/policy_worker.h"
 #include "pi_common/reset_trajectory.h"
+#include "pi_common/sys_utils.h"
 #include "pi_common/udp_transport.h"
 #include "pi_locomotion_controller.h"
 #include "pi_locomotion_policy.h"
@@ -108,7 +109,7 @@ void testImuFeedAndUdpLoopback()
     sample.qw = s; sample.qx = 0.0; sample.qy = s; sample.qz = 0.0;
     sample.gxRadS = 0.1; sample.gyRadS = -0.2; sample.gzRadS = 0.3;
 
-    CHECK(feed.ingestSample(sample, false), "ImuFeed ingest valid sample");
+    CHECK(feed.ingestSample(sample), "ImuFeed ingest valid sample");
     pi_common::ImuSnapshot snap;
     CHECK(feed.getLatest(snap) && snap.received, "ImuFeed getLatest received");
     CHECK(std::abs(snap.projGx - 1.0) < 1e-6 &&
@@ -118,15 +119,12 @@ void testImuFeedAndUdpLoopback()
 
     hightorque_hw::ImuSample bad = sample;
     bad.gxRadS = NAN;
-    CHECK(!feed.ingestSample(bad, false), "ImuFeed rejects NaN sample");
+    CHECK(!feed.ingestSample(bad), "ImuFeed rejects NaN sample");
 
     constexpr uint16_t kTestPort = 29872;
     std::atomic<bool> quit{false};
-    pi_common::ImuFeedConfig cfg;
-    cfg.source = "udp";
-    cfg.udpPort = kTestPort;
     std::string err;
-    CHECK(feed.start(cfg, &quit, nullptr, &err), ("ImuFeed UDP start failed: " + err).c_str());
+    CHECK(feed.start(kTestPort, &quit, &err), ("ImuFeed UDP start failed: " + err).c_str());
 
     pi_common::UdpSender sender;
     CHECK(sender.init("127.0.0.1", kTestPort), "UdpSender init for IMU loopback");
@@ -146,6 +144,30 @@ void testImuFeedAndUdpLoopback()
     }
     CHECK(gotUdp, "ImuFeed received binary ImuUdpPacket over UDP");
     feed.stop();
+
+    // Verify ensureBaseRunning detects an already-running pi_base via ping/pong
+    constexpr uint16_t kTestBusPort = 29873;
+    pi_common::UdpReceiver mockBase;
+    CHECK(mockBase.bind(kTestBusPort, "127.0.0.1"), "mockBase bind");
+    std::atomic<bool> stopMock{false};
+    std::thread mockThread([&]() {
+        char buf[64];
+        struct sockaddr_in peer{};
+        while (!stopMock.load())
+        {
+            const ssize_t n = mockBase.recvFrom(buf, sizeof(buf) - 1, 20, &peer);
+            if (n > 0)
+            {
+                buf[n] = '\0';
+                if (std::string(buf).find("ping") == 0) mockBase.replyTo(peer, "ok:pong");
+            }
+        }
+    });
+    CHECK(pi_common::ensureBaseRunning("apps/locomotion/config/pi_locomotion.json", "", kTestBusPort, &err, 500),
+          "ensureBaseRunning succeeds when pi_base answers ping");
+    stopMock.store(true);
+    mockThread.join();
+    mockBase.close();
 }
 
 void testResetTrajectoryAndHistory()

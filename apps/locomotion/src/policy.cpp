@@ -98,12 +98,7 @@ PolicyConfig PolicyConfig::loadFromFile(const std::string& path)
 
     const YAML::Node hw = pi_common::requireNode(root, "hardware", path);
     cfg.robotParamPath     = pi_common::resolveRelativePath(path, pi_common::requireScalar<std::string>(hw, "robot_param_path", path));
-    cfg.imuSource          = pi_common::requireScalar<std::string>(hw, "imu_source", path);
-    cfg.imuPort            = pi_common::requireScalar<std::string>(hw, "imu_port", path);
-    cfg.imuBaudrate        = pi_common::requireScalar<uint32_t>(hw, "imu_baud", path);
     cfg.joyDevice          = pi_common::requireScalar<std::string>(hw, "joy_device", path);
-    cfg.canIface           = pi_common::requireScalar<std::string>(hw, "can_iface", path);
-    cfg.oledPort           = pi_common::requireScalar<std::string>(hw, "oled_port", path);
     cfg.mapIndex           = pi_common::requireVec<int>(hw, "map_index", n, path);
     cfg.motorDirection     = pi_common::requireVec<int>(hw, "motor_direction", n, path);
     cfg.maxResetSpeed      = pi_common::requireScalar<double>(hw, "max_reset_speed", path);
@@ -150,10 +145,8 @@ void PolicyConfig::validate() const
         throw std::runtime_error("gait_phase.period must be positive");
     if (historyOrder != "term" && historyOrder != "frame" && historyOrder != "time")
         throw std::runtime_error("history_order must be 'term', 'frame', or 'time'");
-    if (imuSource != "auto" && imuSource != "udp" && imuSource != "serial")
-        throw std::runtime_error("imu_source must be 'auto', 'udp', or 'serial'");
-    if (imuBaudrate == 0 || monitorHost.empty() || monitorPort == 0 || cmdPort == 0 || imuUdpPort == 0 || busCtrlPort == 0)
-        throw std::runtime_error("Invalid hardware/runtime transport settings in policy config");
+    if (monitorHost.empty() || monitorPort == 0 || cmdPort == 0 || imuUdpPort == 0 || busCtrlPort == 0)
+        throw std::runtime_error("Invalid runtime transport settings in policy config");
 
     const size_t n = static_cast<size_t>(numActions);
     std::string permErr;

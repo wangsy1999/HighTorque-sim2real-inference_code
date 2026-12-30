@@ -27,9 +27,6 @@ Options parseOptions(int argc, char** argv)
         else if (arg == "--config")         opts.configFile = nextVal("--config");
         else if (arg == "--robot-param")    opts.robotParamOverride = nextVal("--robot-param");
         else if (arg == "--policy")         opts.policyPathOverride = nextVal("--policy");
-        else if (arg == "--imu-source")     opts.imuSourceOverride = nextVal("--imu-source");
-        else if (arg == "--imu-port")       opts.imuPortOverride = nextVal("--imu-port");
-        else if (arg == "--imu-baud")       opts.imuBaudrateOverride = static_cast<uint32_t>(std::stoul(nextVal("--imu-baud")));
         else if (arg == "--joystick" || arg == "--joy-dev") opts.joyDeviceOverride = nextVal("--joystick");
         else if (arg == "--no-joy")         { opts.hasJoystickOverride = true; opts.joystickOverride = false; }
         else if (arg == "--dry-run")        { opts.hasDryRunOverride = true; opts.dryRunOverride = true; }
@@ -64,7 +61,7 @@ void printUsage(const std::string& program)
     std::cout << "Usage: " << program << " [--config JSON] [--robot-param YAML] [--policy RKNN]\n"
               << "Diagnostic modes: --check-policy | --check-joystick [--joystick DEV] | --read-only\n"
               << "Runtime flags:    --dry-run | --real | --auto-dry-run | --lock-dry-run | --no-joy | --no-keyboard\n"
-              << "Transport/IMU:    --imu-source auto|udp|serial --imu-port DEV --reset-duration SEC\n";
+              << "Overrides:        --reset-duration SEC --monitor-host IP --monitor-port P --cmd-port P --imu-udp-port P --bus-ctrl-port P\n";
 }
 
 } // namespace pi_locomotion

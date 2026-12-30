@@ -16,9 +16,6 @@ struct Options
     std::string configFile;
     std::string robotParamOverride;
     std::string policyPathOverride;
-    std::string imuSourceOverride;
-    std::string imuPortOverride;
-    uint32_t imuBaudrateOverride{0};
     std::string joyDeviceOverride;
     bool hasJoystickOverride{false}, joystickOverride{true};
     bool hasDryRunOverride{false}, dryRunOverride{true};

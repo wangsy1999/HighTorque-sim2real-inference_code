@@ -33,8 +33,7 @@ struct PolicyConfig
     std::vector<int> policyToRbtMap, jointDirection, motorDirection, mapIndex;
     std::vector<std::string> jointNames;
 
-    std::string imuSource, imuPort, joyDevice, canIface, oledPort;
-    uint32_t imuBaudrate{0};
+    std::string joyDevice;
     double maxResetSpeed{0.0}, protectKd{0.0}, maxTiltRad{0.0};
     double resetDuration{0.0}, startupTimeout{0.0}, stateTimeout{0.0};
     bool tiltProtectEnable{true}, faultProtectEnable{false};

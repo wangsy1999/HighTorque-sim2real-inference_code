@@ -46,9 +46,6 @@ PolicyConfig loadAndApplyOverrides(const Options& opts)
     PolicyConfig cfg = PolicyConfig::loadFromFile(opts.configFile);
     if (!opts.policyPathOverride.empty())  cfg.policyPath = opts.policyPathOverride;
     if (!opts.robotParamOverride.empty())  cfg.robotParamPath = opts.robotParamOverride;
-    if (!opts.imuSourceOverride.empty())   cfg.imuSource = opts.imuSourceOverride;
-    if (!opts.imuPortOverride.empty())     cfg.imuPort = opts.imuPortOverride;
-    if (opts.imuBaudrateOverride > 0)      cfg.imuBaudrate = opts.imuBaudrateOverride;
     if (!opts.joyDeviceOverride.empty())   cfg.joyDevice = opts.joyDeviceOverride;
     if (opts.hasJoystickOverride)          cfg.enableJoystick = opts.joystickOverride;
     if (opts.hasDryRunOverride)            cfg.dryRun = opts.dryRunOverride;
@@ -70,7 +67,9 @@ class LocomotionController
 {
 public:
     LocomotionController(const Options& opts, std::unique_ptr<pi_common::PolicyBackend> backend)
-        : cfg_(loadAndApplyOverrides(opts)),
+        : configFile_(opts.configFile),
+          robotParamOverride_(opts.robotParamOverride),
+          cfg_(loadAndApplyOverrides(opts)),
           policyCore_(cfg_),
           backend_(backend ? std::move(backend) : pi_common::createDefaultPolicyBackend())
     {
@@ -190,10 +189,12 @@ private:
     bool startHardware(bool withProtection)
     {
         std::string err;
-        pi_common::ImuFeedConfig imuCfg{cfg_.imuSource, cfg_.imuPort, cfg_.imuBaudrate, cfg_.imuUdpPort};
-        auto relay = withProtection ? pi_common::ImuFeed::RelayCallback([this](const auto& s) { monitorPub_.publishImu(s); })
-                                    : pi_common::ImuFeed::RelayCallback{};
-        if (!imuFeed_.start(imuCfg, &pi_common::g_stopRequested, relay, &err))
+        if (!pi_common::ensureBaseRunning(configFile_, robotParamOverride_, cfg_.busCtrlPort, &err))
+        {
+            std::fprintf(stderr, "[ERROR] %s\n", err.c_str());
+            return false;
+        }
+        if (!imuFeed_.start(cfg_.imuUdpPort, &pi_common::g_stopRequested, &err))
         {
             std::fprintf(stderr, "[ERROR] %s\n", err.c_str());
             return false;
@@ -218,7 +219,7 @@ private:
             if (motorServo_.getLatestJointState(joint_) && imuFeed_.getLatest(imu_)) return true;
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
-        std::fprintf(stderr, "[ERROR] Timeout waiting for motor/IMU feedback.\n");
+        std::fprintf(stderr, "[ERROR] Timeout waiting for motor/IMU feedback (check /tmp/pi_base.log).\n");
         return false;
     }
 
@@ -411,6 +412,7 @@ private:
         motorServo_.shutdownBus();
     }
 
+    std::string configFile_, robotParamOverride_;
     PolicyConfig cfg_;
     PolicyCore policyCore_;
     std::unique_ptr<pi_common::PolicyBackend> backend_;

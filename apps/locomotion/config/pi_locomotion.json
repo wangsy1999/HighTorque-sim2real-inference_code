@@ -47,7 +47,6 @@
   },
   "hardware": {
     "robot_param_path": "../../../hardware/config/12dof_STM32H730_pi_lubancat_params.yaml",
-    "imu_source": "auto",
     "imu_port": "/dev/ttyS7",
     "imu_baud": 460800,
     "joy_device": "/dev/input/js0",
