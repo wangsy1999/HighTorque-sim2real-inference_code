@@ -1,0 +1,403 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- This URDF was automatically created by SolidWorks to URDF Exporter! Originally created by Stephen Brawner (brawner@gmail.com) 
+     Commit Version: 1.6.0-4-g7f85cfe  Build Version: 1.6.7995.38578
+     For more information, please see http://wiki.ros.org/sw_urdf_exporter -->
+<robot name="Pi_S_12L0A0G0H0W_261103">
+  <mujoco>
+    <compiler meshdir="../meshes/" balanceinertia="true" discardvisual="false" inertiafromgeom="false" fusestatic="false" />
+  </mujoco>
+
+  <link
+    name="world">
+  </link>
+  <joint
+    name="floatjoint"
+    type="floating">
+    <parent
+      link="world" />
+    <child
+      link="torso" />
+  </joint>
+  <link name="torso">
+    <inertial>
+      <origin xyz="0.01170742 -0.00028919 0.06329233" rpy="0 0 0" />
+      <mass value="2.18457774" />
+      <inertia ixx="0.00626896" ixy="-7.46e-05" ixz="0.00078111" iyy="0.0096326" iyz="2.343e-05" izz="0.00774642" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/torso_link.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="0.752941176470588 0.752941176470588 0.752941176470588 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/torso_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="Rhipp">
+    <inertial>
+      <origin xyz="0.00028637 -0.03222888 -6.59e-06" rpy="0 0 0" />
+      <mass value="0.49439814" />
+      <inertia ixx="0.00030715" ixy="1.61e-06" ixz="6.5e-07" iyy="0.00029955" iyz="-7.9e-07" izz="0.00031361" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/r_hip_pitch_link.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="0.752941176470588 0.752941176470588 0.752941176470588 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/r_hip_pitch_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="rhippitch" type="revolute">
+    <origin xyz="0 -0.0474 -0.0435" rpy="0 0 0" />
+    <parent link="torso" />
+    <child link="Rhipp" />
+    <axis xyz="0 1 0" />
+    <limit lower="-2.6179938779914944" upper="2.6179938779914944" effort="21" velocity="7.854"/>
+    <dynamics damping="0.02" friction="0.0"/> <!-- 即使很小的阻尼也能极大改善稳定性 -->
+   </joint>
+  <link name="Rhipr">
+    <inertial>
+      <origin xyz="0.00077706 -0.00028159 -0.05414822" rpy="0 0 0" />
+      <mass value="0.5740608" />
+      <inertia ixx="0.00066107" ixy="-1.02e-06" ixz="-3.848e-05" iyy="0.00079705" iyz="2.38e-06" izz="0.00046616" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/r_hip_roll_link.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="0.752941176470588 0.752941176470588 0.752941176470588 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/r_hip_roll_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="rhiproll" type="revolute">
+    <origin xyz="0 -0.0341 0" rpy="0 0 0" />
+    <parent link="Rhipp" />
+    <child link="Rhipr" />
+    <axis xyz="1 0 0" />
+    <limit lower="-3.141592653589793" upper="0.19198621771937624" effort="21" velocity="7.854"/>
+    <dynamics damping="0.02" friction="0.0"/> <!-- 即使很小的阻尼也能极大改善稳定性 -->
+   </joint>
+  <link name="Rfemy">
+    <inertial>
+      <origin xyz="-0.00013038 0.00199098 -0.02286104" rpy="0 0 0" />
+      <mass value="0.27249125" />
+      <inertia ixx="0.00032971" ixy="5e-07" ixz="1.11e-06" iyy="0.00020533" iyz="-6.42e-06" izz="0.00029331" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/r_thigh_link.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="0.752941176470588 0.752941176470588 0.752941176470588 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/r_thigh_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="rfemyaw" type="revolute">
+    <origin xyz="-0.00035 0 -0.0924" rpy="0 0 0" />
+    <parent link="Rhipr" />
+    <child link="Rfemy" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.5307274153917776" upper="2.88" effort="21" velocity="7.854"/>
+    <dynamics damping="0.02" friction="0.0"/> <!-- 即使很小的阻尼也能极大改善稳定性 -->
+   </joint>
+  <link name="Rtib">
+    <inertial>
+      <origin xyz="1.325e-05 -0.0023461 -0.06539759" rpy="0 0 0" />
+      <mass value="0.91064401" />
+      <inertia ixx="0.00444617" ixy="-4e-08" ixz="4.19e-06" iyy="0.0044301" iyz="-7.75e-06" izz="0.00047074" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/r_calf_link.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="0.752941176470588 0.752941176470588 0.752941176470588 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/r_calf_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="rtibpitch" type="revolute">
+    <origin xyz="0 0 -0.05" rpy="0 0 0" />
+    <parent link="Rfemy" />
+    <child link="Rtib" />
+    <axis xyz="0 1 0" />
+    <limit lower="-2.1642082724729685" upper="2.1642082724729685" effort="21" velocity="7.854"/>
+    <dynamics damping="0.02" friction="0.0"/> <!-- 即使很小的阻尼也能极大改善稳定性 -->
+   </joint>
+  <link name="Rfootp">
+    <inertial>
+      <origin xyz="0.00674712 -0.00043184 -0.00019202" rpy="0 0 0" />
+      <mass value="0.19027276" />
+      <inertia ixx="0.00013413" ixy="-5.5e-07" ixz="1.92e-06" iyy="0.00024475" iyz="-6e-07" izz="0.00033867" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/r_ankle_pitch_link.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="0.752941176470588 0.752941176470588 0.752941176470588 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/r_ankle_pitch_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="rfootpitch" type="revolute">
+    <origin xyz="0 0 -0.14" rpy="0 0 0" />
+    <parent link="Rtib" />
+    <child link="Rfootp" />
+    <axis xyz="0 1 0" />
+    <limit lower="-0.925" upper="0.977" effort="21" velocity="7.854"/>
+    <dynamics damping="0.02" friction="0.0"/> <!-- 即使很小的阻尼也能极大改善稳定性 -->
+   </joint>
+  <link name="Rfootr">
+    <inertial>
+      <origin xyz="0.00447437 -7.632e-05 -0.01435347" rpy="0 0 0" />
+      <mass value="0.71242725" />
+      <inertia ixx="0.00065053" ixy="8e-07" ixz="-0.00029151" iyy="0.00175407" iyz="2.31e-06" izz="0.00154262" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/r_ankle_roll_link.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="0.752941176470588 0.752941176470588 0.752941176470588 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/r_ankle_roll_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="rfootroll" type="revolute">
+    <origin xyz="0.051 0 0" rpy="0 0 0" />
+    <parent link="Rfootp" />
+    <child link="Rfootr" />
+    <axis xyz="1 0 0" />
+    <limit lower="-0.785" upper="0.785" effort="21" velocity="7.854"/>
+    <dynamics damping="0.02" friction="0.0"/> <!-- 即使很小的阻尼也能极大改善稳定性 -->
+   </joint>
+  <link name="Lhipp">
+    <inertial>
+      <origin xyz="0.00030177 0.03245126 -8.095e-05" rpy="0 0 0" />
+      <mass value="0.49439814" />
+      <inertia ixx="0.00030753" ixy="-2.07e-06" ixz="1.22e-06" iyy="0.00029919" iyz="-3.47e-06" izz="0.00031373" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/l_hip_pitch_link.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="0.752941176470588 0.752941176470588 0.752941176470588 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/l_hip_pitch_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lhippitch" type="revolute">
+    <origin xyz="0 0.0474 -0.0435" rpy="0 0 0" />
+    <parent link="torso" />
+    <child link="Lhipp" />
+    <axis xyz="0 1 0" />
+    <limit lower="-2.6179938779914944" upper="2.6179938779914944" effort="21" velocity="7.854"/>
+    <dynamics damping="0.02" friction="0.0"/> <!-- 即使很小的阻尼也能极大改善稳定性 -->
+   </joint>
+  <link name="Lhipr">
+    <inertial>
+      <origin xyz="0.0006322 0.00038267 -0.05414822" rpy="0 0 0" />
+      <mass value="0.5740608" />
+      <inertia ixx="0.00066103" ixy="-6.2e-07" ixz="-4.151e-05" iyy="0.00079723" iyz="-1.14e-06" izz="0.00046629" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/l_hip_roll_link.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="0.752941176470588 0.752941176470588 0.752941176470588 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/l_hip_roll_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lhiproll" type="revolute">
+    <origin xyz="0 0.0341 0" rpy="0 0 0" />
+    <parent link="Lhipp" />
+    <child link="Lhipr" />
+    <axis xyz="1 0 0" />
+    <limit lower="-0.19198621771937624" upper="3.141592653589793" effort="21" velocity="7.854"/>
+    <dynamics damping="0.02" friction="0.0"/> <!-- 即使很小的阻尼也能极大改善稳定性 -->
+   </joint>
+  <link name="Lfemy">
+    <inertial>
+      <origin xyz="-8.642e-05 -0.00199104 -0.02286093" rpy="0 0 0" />
+      <mass value="0.27249125" />
+      <inertia ixx="0.00032971" ixy="-3e-07" ixz="8.8e-07" iyy="0.00020533" iyz="6.42e-06" izz="0.00029331" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/l_thigh_link.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="0.752941176470588 0.752941176470588 0.752941176470588 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/l_thigh_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lfemyaw" type="revolute">
+    <origin xyz="-0.00035 0 -0.0924" rpy="0 0 0" />
+    <parent link="Lhipr" />
+    <child link="Lfemy" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.88" upper="2.5307274153917776" effort="21" velocity="7.854"/>
+    <dynamics damping="0.02" friction="0.0"/> <!-- 即使很小的阻尼也能极大改善稳定性 -->
+   </joint>
+  <link name="Ltib">
+    <inertial>
+      <origin xyz="-1.008e-05 0.0023461 -0.06539756" rpy="0 0 0" />
+      <mass value="0.91064401" />
+      <inertia ixx="0.00444617" ixy="-3e-08" ixz="-4.44e-06" iyy="0.0044301" iyz="7.75e-06" izz="0.00047074" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/l_calf_link.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="0.752941176470588 0.752941176470588 0.752941176470588 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/l_calf_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="ltibpitch" type="revolute">
+    <origin xyz="0 0 -0.05" rpy="0 0 0" />
+    <parent link="Lfemy" />
+    <child link="Ltib" />
+    <axis xyz="0 1 0" />
+    <limit lower="-2.1642082724729685" upper="2.1642082724729685" effort="21" velocity="7.854"/>
+    <dynamics damping="0.02" friction="0.0"/> <!-- 即使很小的阻尼也能极大改善稳定性 -->
+   </joint>
+  <link name="Lfootp">
+    <inertial>
+      <origin xyz="0.00674712 0.00043184 -0.00019202" rpy="0 0 0" />
+      <mass value="0.19027276" />
+      <inertia ixx="0.00013413" ixy="5.5e-07" ixz="1.92e-06" iyy="0.00024475" iyz="6e-07" izz="0.00033867" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/l_ankle_pitch_link.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="0.752941176470588 0.752941176470588 0.752941176470588 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/l_ankle_pitch_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lfootpitch" type="revolute">
+    <origin xyz="0 0 -0.14" rpy="0 0 0" />
+    <parent link="Ltib" />
+    <child link="Lfootp" />
+    <axis xyz="0 1 0" />
+    <limit lower="-0.925" upper="0.977" effort="21" velocity="7.854"/>
+    <dynamics damping="0.02" friction="0.0"/> <!-- 即使很小的阻尼也能极大改善稳定性 -->
+   </joint>
+  <link name="Lfootr">
+    <inertial>
+      <origin xyz="0.00447588 -7.632e-05 -0.01435347" rpy="0 0 0" />
+      <mass value="0.71242725" />
+      <inertia ixx="0.00065053" ixy="8e-07" ixz="-0.00029149" iyy="0.00175412" iyz="2.31e-06" izz="0.00154266" />
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/l_ankle_roll_link.STL" />
+      </geometry>
+      <material name="">
+        <color rgba="0.752941176470588 0.752941176470588 0.752941176470588 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../meshes/l_ankle_roll_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lfootroll" type="revolute">
+    <origin xyz="0.051 0 0" rpy="0 0 0" />
+    <parent link="Lfootp" />
+    <child link="Lfootr" />
+    <axis xyz="1 0 0" />
+    <limit lower="-0.785" upper="0.785" effort="21" velocity="7.854"/>
+    <dynamics damping="0.02" friction="0.0"/> <!-- 即使很小的阻尼也能极大改善稳定性 -->
+   </joint>
+</robot>

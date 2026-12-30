@@ -164,12 +164,12 @@ void ikQP::getikResult(zjt_pi::controller::RobotState &ref_robot, Eigen::VectorX
 	/*  等式约束函数  */
 
 	/*  不等式约束函敄1�7  */
-	// knee non-negative & joint range limits matching pi_12dof_release_v1
+	// knee non-negative & joint range limits for 261103 gait
 	// zzx0: [0..3]=R(hip_pitch, hip_roll, thigh, calf), [4..7]=L(hip_pitch, hip_roll, thigh, calf)
-	constexpr double kRHipRollMax = 0.12;
+	constexpr double kRHipRollMax = 0.32;
 	constexpr double kRHipRollMin = -0.42;
 	constexpr double kLHipRollMax = 0.42;
-	constexpr double kLHipRollMin = -0.12;
+	constexpr double kLHipRollMin = -0.32;
 	zzbineq1 << zzx0[3], // right knee >= 0
 		zzx0[7],		 // left knee >= 0
 		0 - zzx0[0],

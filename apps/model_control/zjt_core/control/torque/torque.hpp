@@ -22,11 +22,7 @@ namespace zjt_pi
         void calculateTorque(UI::interface &user_interface, controller::PIState &robot_state);
 
     private:
-        Controller::PDController pd_reset[6];
-        Controller::PDController pd_fixed[6];
         Controller::PDController pd_torso[6];
-        Controller::PDController pd_swing[6];
-        Controller::PDController pd_support[6];
         Controller::PDController pd_velocity[6];
         Controller::PDController pd_com[6];
         fn_wbc_trans wbctorque_cal;

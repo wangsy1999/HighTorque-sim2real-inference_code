@@ -133,7 +133,7 @@ public:
             zjt_pi::UserInterface ui{};
             ui.command = mode;
             if (mode == zjt_pi::rs_walk) ui.desired_vx = 0.1;
-            const int steps = (mode == zjt_pi::rs_stand) ? static_cast<int>(cfg_.controlFreq * 1.1) : 10;
+            const int steps = (mode == zjt_pi::rs_stand) ? static_cast<int>(cfg_.controlFreq * 1.8) : 10;
             for (int k = 0; k < steps; ++k)
             {
                 runtime.setSensor(qHome, zeros, zeros, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 9.81);
@@ -144,7 +144,10 @@ public:
                     const size_t idx = static_cast<size_t>(j);
                     if (!std::isfinite(runtime.targetPos()[idx]) ||
                         !std::isfinite(runtime.targetVel()[idx]) ||
-                        !std::isfinite(runtime.targetTau()[idx]))
+                        !std::isfinite(runtime.targetTau()[idx]) ||
+                        !std::isfinite(runtime.mit().feedforward[idx]) ||
+                        !std::isfinite(runtime.mit().kp[idx]) ||
+                        !std::isfinite(runtime.mit().kd[idx]))
                     {
                         std::fprintf(stderr, "CheckController FAILED: non-finite output in mode %s at step %d\n",
                                      zjtModeToString(mode), k);
@@ -577,7 +580,17 @@ private:
 
         if (outputEnabled_ && !armedWaitReset_)
         {
-            if (!motorServo_.setMitTarget(targetPosRbt_, targetVelRbt_, targetTauRbt_))
+            if (cfg_.mitJointPd)
+            {
+                const auto &cmd = runtime_->mit();
+                const auto kp = zjtToRobotOrder(cmd.kp);
+                const auto kd = zjtToRobotOrder(cmd.kd);
+                const auto ff = zjtToRobotOrder(cmd.feedforward);
+                if (!motorServo_.setMitTarget(targetPosRbt_.data(), targetVelRbt_.data(),
+                                              ff.data(), cfg_.numActions, kp.data(), kd.data()))
+                    disarm(true);
+            }
+            else if (!motorServo_.setMitTarget(targetPosRbt_, targetVelRbt_, targetTauRbt_))
                 disarm(true);
         }
     }

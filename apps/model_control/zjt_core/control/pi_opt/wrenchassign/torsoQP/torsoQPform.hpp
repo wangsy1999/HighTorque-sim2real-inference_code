@@ -22,15 +22,14 @@ public:
         bool supportRight);
 
 private:
-    // 脚底接触范围（相对 ankle_roll_link 原点，按 r_ankle_roll_link.STL 实测：
-    // X in [-0.136, +0.033], Y in [-0.036, +0.036], Z_sole = -0.048，留安全内缩边距）。
-    static constexpr double kFootXMin = -0.125;
-    static constexpr double kFootXMax = 0.025;
+    // 261103 MJCF 足底接触框 x=[-0.108, 0.056]，y=±0.030 m，预留边距。
+    static constexpr double kFootXMin = -0.100;
+    static constexpr double kFootXMax = 0.048;
     static constexpr double kFootYMin = -0.028;
     static constexpr double kFootYMax = 0.028;
 
     // 脚底接触面相对 ankle_roll_link 原点的 z 偏移。
-    static constexpr double kFootZ = -0.048;
+    static constexpr double kFootZ = -0.060;
 
     // 着地力斜坡：200 Hz 控制下 20 拍约 0.1 s。
     static constexpr int kForceRampSteps = 10;

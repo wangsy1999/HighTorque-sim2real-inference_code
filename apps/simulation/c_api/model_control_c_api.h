@@ -15,6 +15,8 @@ extern "C" {
 void* zjt_model_create(double control_period_sec, const char* urdf_path);
 void zjt_model_destroy(void* handle);
 
+int zjt_model_mit(void* handle, double* kp, double* kd, double* ff);
+
 int zjt_model_step(void* handle,
                    const double* q12,
                    const double* dq12,

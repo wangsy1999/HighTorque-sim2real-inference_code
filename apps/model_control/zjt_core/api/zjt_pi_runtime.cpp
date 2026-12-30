@@ -60,6 +60,18 @@ namespace zjt_pi
 
         api_.StateZjtPiRunning(userData_, robotState_, uiState_);
 
+        // Filter only the feedforward channel. Never carry support torque into swing.
+        for (int j = 0; j < kJointNum * kLegNum; ++j)
+        {
+            const auto &leg = j < kJointNum ? robotState_.Target.RLeg : robotState_.Target.LLeg;
+            const int k = j % kJointNum;
+            const bool continuous = mit_.kp[j] == leg.kp(k) && mit_.kd[j] == leg.kd(k);
+            const double history = continuous && (mode() == rs_walk || mode() == rs_stand) ? 0.1 : 0.0;
+            mit_.kp[j] = leg.kp(k);
+            mit_.kd[j] = leg.kd(k);
+            mit_.feedforward[j] = (1.0 - history) * leg.feedforward(k) + history * mit_.feedforward[j];
+        }
+
         for (int i = 0; i < kJointNum; ++i)
         {
             targetPos_[static_cast<size_t>(i)] = userData_.leg_target_joint_angle[RIGHT][i];

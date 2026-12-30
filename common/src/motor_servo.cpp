@@ -37,6 +37,9 @@ bool MotorServo::start(const MotorServoConfig& cfg, std::atomic<bool>* externalQ
     targetRbtPos_ = cfg_.initialTargetRbtPos;
     targetRbtVel_.assign(n, 0.0);
     targetRbtTau_.assign(n, 0.0);
+    targetKp_.assign(n, 0.0);
+    targetKd_.assign(n, 0.0);
+    dynamicGains_ = false;
     useMitTarget_ = false;
 
     std::string reply;
@@ -122,11 +125,15 @@ bool MotorServo::setTarget(const std::vector<double>& rbtTargets)
     return setTarget(rbtTargets.data(), static_cast<int>(rbtTargets.size()));
 }
 
-bool MotorServo::setMitTarget(const double* rbtPos, const double* rbtVel, const double* rbtTau, int count)
+bool MotorServo::setMitTarget(const double* rbtPos, const double* rbtVel, const double* rbtTau, int count,
+                              const double* kp, const double* kd)
 {
+    if ((kp == nullptr) != (kd == nullptr)) return false;
     if (!rbtPos || !rbtVel || !rbtTau || count < cfg_.jointMap.numJoints) return false;
     for (int i = 0; i < cfg_.jointMap.numJoints; ++i)
     {
+        if (kp && (!std::isfinite(kp[i]) || !std::isfinite(kd[i]) || kp[i] < 0 || kd[i] < 0))
+            return false;
         if (!std::isfinite(rbtPos[i]) || !std::isfinite(rbtVel[i]) || !std::isfinite(rbtTau[i]))
             return false;
     }
@@ -138,6 +145,12 @@ bool MotorServo::setMitTarget(const double* rbtPos, const double* rbtVel, const 
             targetRbtPos_[idx] = rbtPos[i];
             targetRbtVel_[idx] = rbtVel[i];
             targetRbtTau_[idx] = rbtTau[i];
+        }
+        dynamicGains_ = kp != nullptr;
+        if (dynamicGains_)
+        {
+            std::copy_n(kp, cfg_.jointMap.numJoints, targetKp_.begin());
+            std::copy_n(kd, cfg_.jointMap.numJoints, targetKd_.begin());
         }
         useMitTarget_ = true;
     }
@@ -251,6 +264,7 @@ void MotorServo::pdControlLoop()
     std::vector<double> rbtTarget(static_cast<size_t>(n), 0.0);
     std::vector<double> rbtVel(static_cast<size_t>(n), 0.0);
     std::vector<double> rbtTau(static_cast<size_t>(n), 0.0);
+    std::vector<double> frameKp(n), frameKd(n), measuredDq(n);
     std::vector<double> measuredQ(static_cast<size_t>(n), 0.0);
     const bool hasJointLimits = (static_cast<int>(cfg_.jointPosLower.size()) == n &&
                                  static_cast<int>(cfg_.jointPosUpper.size()) == n);
@@ -276,7 +290,8 @@ void MotorServo::pdControlLoop()
                                   &latestState_.motorOnline, &fault);
             latestState_.timestampSec = tickStartSec;
             latestState_.received = true;
-            if (hasJointLimits) measuredQ = latestState_.q;
+            measuredQ = latestState_.q;
+            measuredDq = latestState_.dq;
         }
 
         Mode mode = mode_.load();
@@ -349,13 +364,19 @@ void MotorServo::pdControlLoop()
             const double now = monotonicNowSec();
             if (prevMode != Mode::Active) rampStartSec = now;
             const double kpScale = std::clamp((now - rampStartSec) / 0.35, 0.0, 1.0);
-            bool useMit = false;
+            bool useMit = false, dynamicGains = false;
             {
                 std::lock_guard<std::mutex> lk(targetMutex_);
                 rbtTarget = targetRbtPos_;
                 rbtVel = targetRbtVel_;
                 rbtTau = targetRbtTau_;
                 useMit = useMitTarget_;
+                dynamicGains = useMit && dynamicGains_;
+                if (dynamicGains)
+                {
+                    frameKp = targetKp_;
+                    frameKd = targetKd_;
+                }
             }
             for (int i = 0; i < n; ++i)
             {
@@ -367,15 +388,28 @@ void MotorServo::pdControlLoop()
                     const double lim = (idx < cfg_.torqueLimit.size() && cfg_.torqueLimit[idx] > 0.0)
                                            ? cfg_.torqueLimit[idx]
                                            : 21.0;
-                    const double clampedTau = std::clamp(rbtTau[idx], -lim, lim);
+                    double ff = std::clamp(rbtTau[idx], -lim, lim);
+                    double kp = dynamicGains ? frameKp[idx] :
+                        (cfg_.lowLevelPdEnable && idx < cfg_.kp.size() ? cfg_.kp[idx] : 0.0);
+                    double kd = dynamicGains ? frameKd[idx] :
+                        (cfg_.lowLevelPdEnable && idx < cfg_.kd.size() ? cfg_.kd[idx] : 0.0);
+                    kp *= kpScale;
+                    if (dynamicGains)
+                    {
+                        // Bound predicted effort at this sample, including motor-side feedback.
+                        const double pd = kp * (std::clamp(rbtTarget[idx], -3.14, 3.14) - measuredQ[idx])
+                                        + kd * (rbtVel[idx] - measuredDq[idx]);
+                        const double effort = std::abs(ff + pd);
+                        if (effort > lim)
+                        {
+                            const double scale = lim / effort;
+                            ff *= scale;
+                            kp *= scale;
+                            kd *= scale;
+                        }
+                    }
                     const float mtrVel = static_cast<float>(cfg_.jointMap.robotToMotorVel(i, rbtVel[idx]));
-                    const float mtrTau = static_cast<float>(cfg_.jointMap.robotToMotorTorque(i, clampedTau));
-                    const float kp = (cfg_.lowLevelPdEnable && idx < cfg_.kp.size())
-                                         ? static_cast<float>(cfg_.kp[idx] * kpScale)
-                                         : 0.0f;
-                    const float kd = (cfg_.lowLevelPdEnable && idx < cfg_.kd.size())
-                                         ? static_cast<float>(cfg_.kd[idx])
-                                         : 0.0f;
+                    const float mtrTau = static_cast<float>(cfg_.jointMap.robotToMotorTorque(i, ff));
                     rb_->motor(static_cast<size_t>(cfg_.jointMap.mapIndex[idx]))
                         ->setPosVelTqeKpKd(mtrPos, mtrVel, mtrTau, kp, kd);
                 }

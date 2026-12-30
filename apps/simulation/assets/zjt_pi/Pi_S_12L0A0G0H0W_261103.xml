@@ -22,7 +22,7 @@
     <body name="base_link" pos="0 0 0.4">
       <freejoint name="root"/>
       <body name="torso_link" pos="0 0 0">
-        <inertial pos="0 0 0.0632923" quat="0.5 0.5 0.5 0.5" mass="3.5" diaginertia="0.0096326 0.00774642 0.00626896"/>
+        <inertial pos="0.01170742 -0.00028919 0.06329233" mass="2.18457774" fullinertia="0.00626896 0.0096326 0.00774642 -0.0000746 0.00078111 0.00002343"/>
         <site name="imu_site" pos="0 0 0" size="0.01" rgba="1 0 0 1"/>
         <geom type="mesh" contype="2" conaffinity="0" group="1" density="0" rgba="0.752941 0.752941 0.752941 1" mesh="torso_link"/>
         <geom type="mesh" contype="2" conaffinity="0" group="1" density="0" rgba="0.1 0.1 0.1 1" mesh="base_link"/>

@@ -24,8 +24,7 @@ namespace StateEstimation
         static constexpr double kContactGate = 30.0;
         static constexpr double kContactFilter = 0.15;
         static constexpr double kContactDamping = 1.0e-4;
-        // 单只脚的总质量（pi_12dof_release_v1: ankle_pitch 0.176 + ankle_roll 0.519）。
-        static constexpr double kFootMass = 0.695;
+        static constexpr double kFootMass = 0.19027276 + 0.71242725; // footp + footr (kg), 261103 URDF
         static constexpr double kFootfriction = 0.8;
 
         // 通过关节期望力矩和雅可比反算足端力。

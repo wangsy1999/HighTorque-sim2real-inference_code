@@ -76,6 +76,7 @@ public:
 
     ConfigReader sub(const char* key) const { return {requireNode(node_, key, ctx_), ctx_}; }
 
+    bool has(const char* key) const { return node_[key].IsDefined(); }
     template <typename T> T get(const char* key) const { return requireScalar<T>(node_, key, ctx_); }
     template <typename T> void read(const char* key, T& dst) const { dst = get<T>(key); }
     template <typename T> void readVec(const char* key, std::vector<T>& dst, size_t n) const

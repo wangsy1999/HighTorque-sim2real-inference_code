@@ -24,6 +24,10 @@ namespace zjt_pi
             Eigen::VectorXd Joint_vel;
             Eigen::VectorXd Joint_acc;
             Eigen::VectorXd Joint_tau;
+            // Total torque remains available to the contact estimator.
+            Eigen::Matrix<double, 6, 1> feedforward = Eigen::Matrix<double, 6, 1>::Zero();
+            Eigen::Matrix<double, 6, 1> kp = Eigen::Matrix<double, 6, 1>::Zero();
+            Eigen::Matrix<double, 6, 1> kd = Eigen::Matrix<double, 6, 1>::Zero();
 
             Eigen::Vector3d Foot_end_pos = Eigen::Vector3d::Zero();
             Eigen::Vector3d Foot_frame_pos = Eigen::Vector3d::Zero();

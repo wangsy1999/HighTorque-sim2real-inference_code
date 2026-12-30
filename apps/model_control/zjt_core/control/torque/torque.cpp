@@ -8,10 +8,15 @@
 namespace zjt_pi
 {
 
+    // Pi_S_12L0A0G0H0W_261103.urdf 各连杆质量之和，单位 kg。
+    static constexpr double kRobotMass = 8.49316616;
+    // 仅缩放输出线性力的 PD 增益，保持原 6.94 kg 模型的单位质量反馈。
+    static constexpr double kForceScale = kRobotMass / 6.94;
+
     // 每个腿 6 个关节：P / D / I
     static const double homeposZJTlegjointPDparameter[3][6] = {
         {60, 60, 60, 60, 35, 35},
-        {0.8, 0.8, 0.8, 0.8, 0.5, 0.5},
+        {0.8, 0.8, 0.8, 0.8, 1.2, 0.5},
         {0, 0, 0, 0, 0, 0}};
 
     static const double fixedZJTlegjointPDparameter[3][6] = {
@@ -20,8 +25,8 @@ namespace zjt_pi
         {0, 0, 0, 0, 0, 0}};
 
     static const double torsoZJTPDparameter[3][6] = {
-        {0, 0, 100, 100, 100, 25}, // 参考 zjt_pi_new_RT 机身姿态刚度，并保留 yaw 航向锁防跑偏
-        {0, 0, 8.0, 6.0, 5.0, 5.0},
+        {0, 0, 100 * kForceScale, 100, 100, 25}, // 参考 zjt_pi_new_RT 机身姿态刚度，并保留 yaw 航向锁防跑偏
+        {0, 0, 8.0 * kForceScale, 6.0, 5.0, 5.0},
         {0, 0, 0, 0, 0, 0}};
 
     static const double supportZJTlegPDparameter[3][6] = {
@@ -40,34 +45,19 @@ namespace zjt_pi
         {0, 0, 0, 0, 0, 0}};
 
     static const double wbcZJTcomPDparameter[3][6] = {
-        {2, 2, 0.0, 60, 60, 60}, // com pos pf and wrench force pd (scaled for 6.94kg)
-        {0.5, 0.5, 0.0, 12, 12, 10},
+        {2, 2, 0.0, 60 * kForceScale, 60 * kForceScale, 60 * kForceScale},
+        {0.5, 0.5, 0.0, 12 * kForceScale, 12 * kForceScale, 10 * kForceScale},
         {0, 0, 0, 0, 0, 0}};
 
     TorqueController::TorqueController(const std::string &urdf_path)
         : wbctorque_cal(urdf_path)
     {
         for (int i = 0; i < 6; ++i)
-
         {
-            pd_reset[i].setPDParamter(homeposZJTlegjointPDparameter[0][i],
-                                      homeposZJTlegjointPDparameter[1][i],
-                                      homeposZJTlegjointPDparameter[2][i]);
-
-            pd_fixed[i].setPDParamter(fixedZJTlegjointPDparameter[0][i],
-                                      fixedZJTlegjointPDparameter[1][i],
-                                      fixedZJTlegjointPDparameter[2][i]);
-
             pd_torso[i].setPDParamter(torsoZJTPDparameter[0][i],
                                       torsoZJTPDparameter[1][i],
                                       torsoZJTPDparameter[2][i]);
 
-            pd_swing[i].setPDParamter(swingZJTlegPDparameter[0][i],
-                                      swingZJTlegPDparameter[1][i],
-                                      swingZJTlegPDparameter[2][i]);
-            pd_support[i].setPDParamter(supportZJTlegPDparameter[0][i],
-                                        supportZJTlegPDparameter[1][i],
-                                        supportZJTlegPDparameter[2][i]);
             pd_velocity[i].setPDParamter(velocityZJTjointPDparameter[0][i],
                                          velocityZJTjointPDparameter[1][i],
                                          velocityZJTjointPDparameter[2][i]);
@@ -78,25 +68,41 @@ namespace zjt_pi
         }
     }
 
+    static void setGains(controller::LegState &leg, const double gains[3][6], double scale = 1.0)
+    {
+        for (int i = 0; i < 6; ++i)
+        {
+            leg.kp(i) = scale * gains[0][i];
+            leg.kd(i) = scale * gains[1][i];
+        }
+    }
+
+    static void composeTorque(controller::LegState &target, const controller::LegState &actual)
+    {
+        target.feedforward = target.Joint_tau;
+        target.Joint_tau += target.kp.cwiseProduct(target.Joint_pos - actual.Joint_pos)
+                          + target.kd.cwiseProduct(target.Joint_vel - actual.Joint_vel);
+    }
+
     void TorqueController::calculateTorque(UI::interface &user_interface, controller::PIState &robot_state)
     {
 
+        auto &right = robot_state.Target.RLeg;
+        auto &left = robot_state.Target.LLeg;
+        for (auto *leg : {&right, &left})
+        {
+            leg->Joint_tau.setZero();
+            leg->kp.setZero();
+            leg->kd.setZero();
+        }
         switch (user_interface.nRobotState)
         {
         case rs_reset:
         case rs_test:
         case rs_iktest:
         {
-            for (int i = 0; i < 6; ++i)
-            {
-                robot_state.Target.RLeg.Joint_tau(i) = pd_reset[i].getPDControlValue(
-                    robot_state.Target.RLeg.Joint_pos(i), robot_state.Actual.RLeg.Joint_pos(i),
-                    robot_state.Target.RLeg.Joint_vel(i), robot_state.Actual.RLeg.Joint_vel(i));
-
-                robot_state.Target.LLeg.Joint_tau(i) = pd_reset[i].getPDControlValue(
-                    robot_state.Target.LLeg.Joint_pos(i), robot_state.Actual.LLeg.Joint_pos(i),
-                    robot_state.Target.LLeg.Joint_vel(i), robot_state.Actual.LLeg.Joint_vel(i));
-            }
+            setGains(right, homeposZJTlegjointPDparameter);
+            setGains(left, homeposZJTlegjointPDparameter);
         }
         break;
 
@@ -123,13 +129,12 @@ namespace zjt_pi
             static fn_torso_trans wrench_optimizer;
 
             // 参考 zjt_pi_new_RT：纯 LIPM 支撑力前馈（无额外单侧 CoP 偏置）
-            double robot_total_mass = 6.94;
             double gravity_acc = 9.81;
             const double lip_z = target_height + 0.03; // 等效质心高 ≈ 0.31m
             Eigen::Vector3d force_by_LIPM = {0.0, 0.0, 0.0};
-            force_by_LIPM(0) = robot_total_mass * (gravity_acc / lip_z) * robot_state.Actual.Torso.Torso_pos[0];
-            force_by_LIPM(1) = robot_total_mass * (gravity_acc / lip_z) * robot_state.Actual.Torso.Torso_pos[1];
-            force_by_LIPM(2) = robot_total_mass * gravity_acc + balance_torso_z;
+            force_by_LIPM(0) = kRobotMass * (gravity_acc / lip_z) * robot_state.Actual.Torso.Torso_pos[0];
+            force_by_LIPM(1) = kRobotMass * (gravity_acc / lip_z) * robot_state.Actual.Torso.Torso_pos[1];
+            force_by_LIPM(2) = kRobotMass * gravity_acc + balance_torso_z;
 
             Eigen::Matrix<double, 6, 1> wrench_net;
             wrench_net << force_by_LIPM, balance_torso_roll, balance_torso_pitch, balance_torso_yaw;
@@ -146,16 +151,8 @@ namespace zjt_pi
                 robot_state.Target.RLeg.Joint_tau[4] += pd_velocity[0].getPDControlValue(0.0, 0.0, robot_state.Target.Torso.Torso_vel(0), robot_state.Actual.Torso.Torso_vel[0]);
                 robot_state.Target.RLeg.Joint_tau[5] += pd_velocity[1].getPDControlValue(0.0, 0.0, robot_state.Target.Torso.Torso_vel(1), robot_state.Actual.Torso.Torso_vel[1]);
 
-                for (int i = 0; i < 6; ++i)
-                {
-                    robot_state.Target.RLeg.Joint_tau(i) += pd_support[i].getPDControlValue(
-                        robot_state.Target.RLeg.Joint_pos(i), robot_state.Actual.RLeg.Joint_pos(i),
-                        robot_state.Target.RLeg.Joint_vel(i), robot_state.Actual.RLeg.Joint_vel(i));
-
-                    robot_state.Target.LLeg.Joint_tau(i) += pd_swing[i].getPDControlValue(
-                        robot_state.Target.LLeg.Joint_pos(i), robot_state.Actual.LLeg.Joint_pos(i),
-                        robot_state.Target.LLeg.Joint_vel(i), robot_state.Actual.LLeg.Joint_vel(i));
-                }
+                setGains(right, supportZJTlegPDparameter);
+                setGains(left, swingZJTlegPDparameter);
 
                 // robot_state.Target.RLeg.Joint_tau[0] += robot_state.Target.LLeg.Joint_tau[0];
                 // robot_state.Target.RLeg.Joint_tau[1] += robot_state.Target.LLeg.Joint_tau[1];
@@ -171,16 +168,8 @@ namespace zjt_pi
                 robot_state.Target.LLeg.Joint_tau[4] += pd_velocity[0].getPDControlValue(0.0, 0.0, robot_state.Target.Torso.Torso_vel(0), robot_state.Actual.Torso.Torso_vel[0]);
                 robot_state.Target.LLeg.Joint_tau[5] += pd_velocity[1].getPDControlValue(0.0, 0.0, robot_state.Target.Torso.Torso_vel(1), robot_state.Actual.Torso.Torso_vel[1]);
 
-                for (int i = 0; i < 6; ++i)
-                {
-                    robot_state.Target.LLeg.Joint_tau(i) += pd_support[i].getPDControlValue(
-                        robot_state.Target.LLeg.Joint_pos(i), robot_state.Actual.LLeg.Joint_pos(i),
-                        robot_state.Target.LLeg.Joint_vel(i), robot_state.Actual.LLeg.Joint_vel(i));
-
-                    robot_state.Target.RLeg.Joint_tau(i) += pd_swing[i].getPDControlValue(
-                        robot_state.Target.RLeg.Joint_pos(i), robot_state.Actual.RLeg.Joint_pos(i),
-                        robot_state.Target.RLeg.Joint_vel(i), robot_state.Actual.RLeg.Joint_vel(i));
-                }
+                setGains(left, supportZJTlegPDparameter);
+                setGains(right, swingZJTlegPDparameter);
                 // robot_state.Target.LLeg.Joint_tau[0] += robot_state.Target.RLeg.Joint_tau[0];
                 // robot_state.Target.LLeg.Joint_tau[1] += robot_state.Target.RLeg.Joint_tau[1];
                 // robot_state.Target.LLeg.Joint_tau[2] += robot_state.Target.RLeg.Joint_tau[2];
@@ -253,16 +242,8 @@ namespace zjt_pi
         {
             if (user_interface.traj_finish_flag == 0)
             {
-                for (int i = 0; i < 6; ++i)
-                {
-                    robot_state.Target.RLeg.Joint_tau(i) = pd_reset[i].getPDControlValue(
-                        robot_state.Target.RLeg.Joint_pos(i), robot_state.Actual.RLeg.Joint_pos(i),
-                        robot_state.Target.RLeg.Joint_vel(i), robot_state.Actual.RLeg.Joint_vel(i));
-
-                    robot_state.Target.LLeg.Joint_tau(i) = pd_reset[i].getPDControlValue(
-                        robot_state.Target.LLeg.Joint_pos(i), robot_state.Actual.LLeg.Joint_pos(i),
-                        robot_state.Target.LLeg.Joint_vel(i), robot_state.Actual.LLeg.Joint_vel(i));
-                }
+                setGains(right, homeposZJTlegjointPDparameter);
+                setGains(left, homeposZJTlegjointPDparameter);
             }
             else
             {
@@ -281,10 +262,9 @@ namespace zjt_pi
                 }
 
                 // lipm力的计算，主要计算前馈，z方向为mg，x方向为lip模型通过高度质量以及x位置确定，y同理
-                double robot_total_mass = 6.94;
                 double gravity_acc = 9.81;
                 Eigen::Vector3d force_by_LIPM;
-                force_by_LIPM << balance_torso_linear_F[0], balance_torso_linear_F[1], robot_total_mass * gravity_acc + balance_torso_linear_F[2];
+                force_by_LIPM << balance_torso_linear_F[0], balance_torso_linear_F[1], kRobotMass * gravity_acc + balance_torso_linear_F[2];
 
                 auto &actual = robot_state.Actual;
                 auto &target = robot_state.Target;
@@ -332,34 +312,20 @@ namespace zjt_pi
                     target.LLeg.Joint_tau(k) = wbctorque_cal.tau_output(6 + k);
                 }
 
-                for (int i = 0; i < 6; ++i)
-                {
-                    robot_state.Target.RLeg.Joint_tau(i) += 0.3 * pd_support[i].getPDControlValue(
-                                                                      robot_state.Target.RLeg.Joint_pos(i), robot_state.Actual.RLeg.Joint_pos(i),
-                                                                      robot_state.Target.RLeg.Joint_vel(i), robot_state.Actual.RLeg.Joint_vel(i));
-
-                    robot_state.Target.LLeg.Joint_tau(i) += 0.3 * pd_support[i].getPDControlValue(
-                                                                      robot_state.Target.LLeg.Joint_pos(i), robot_state.Actual.LLeg.Joint_pos(i),
-                                                                      robot_state.Target.LLeg.Joint_vel(i), robot_state.Actual.LLeg.Joint_vel(i));
-                }
+                setGains(right, supportZJTlegPDparameter, 0.3);
+                setGains(left, supportZJTlegPDparameter, 0.3);
             }
         }
         break;
 
         case rs_wait:
         default:
-            for (int i = 0; i < 6; ++i)
-            {
-                robot_state.Target.RLeg.Joint_tau(i) = pd_fixed[i].getPDControlValue(
-                    robot_state.Target.RLeg.Joint_pos(i), robot_state.Actual.RLeg.Joint_pos(i),
-                    robot_state.Target.RLeg.Joint_vel(i), robot_state.Actual.RLeg.Joint_vel(i));
-
-                robot_state.Target.LLeg.Joint_tau(i) = pd_fixed[i].getPDControlValue(
-                    robot_state.Target.LLeg.Joint_pos(i), robot_state.Actual.LLeg.Joint_pos(i),
-                    robot_state.Target.LLeg.Joint_vel(i), robot_state.Actual.LLeg.Joint_vel(i));
-            }
+            setGains(right, fixedZJTlegjointPDparameter);
+            setGains(left, fixedZJTlegjointPDparameter);
             break;
         }
+        composeTorque(right, robot_state.Actual.RLeg);
+        composeTorque(left, robot_state.Actual.LLeg);
     }
 
 } // namespace zjt_pi

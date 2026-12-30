@@ -34,6 +34,16 @@ void zjt_model_destroy(void* handle)
     delete static_cast<zjt_pi::ZjtPiRuntime*>(handle);
 }
 
+int zjt_model_mit(void* handle, double* kp, double* kd, double* ff)
+{
+    if (!handle || !kp || !kd || !ff) return -1;
+    const auto& cmd = static_cast<zjt_pi::ZjtPiRuntime*>(handle)->mit();
+    std::copy_n(cmd.kp.data(), kN, kp);
+    std::copy_n(cmd.kd.data(), kN, kd);
+    std::copy_n(cmd.feedforward.data(), kN, ff);
+    return 0;
+}
+
 int zjt_model_step(void* handle,
                    const double* q12,
                    const double* dq12,

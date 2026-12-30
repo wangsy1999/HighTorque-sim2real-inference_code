@@ -111,7 +111,8 @@ public:
 
     bool setTarget(const double* rbtTargets, int count);
     bool setTarget(const std::vector<double>& rbtTargets);
-    bool setMitTarget(const double* rbtPos, const double* rbtVel, const double* rbtTau, int count);
+    bool setMitTarget(const double* rbtPos, const double* rbtVel, const double* rbtTau, int count,
+                      const double* kp = nullptr, const double* kd = nullptr);
     bool setMitTarget(const std::vector<double>& rbtPos,
                       const std::vector<double>& rbtVel,
                       const std::vector<double>& rbtTau);
@@ -148,6 +149,8 @@ private:
     std::vector<double> targetRbtPos_;
     std::vector<double> targetRbtVel_;
     std::vector<double> targetRbtTau_;
+    std::vector<double> targetKp_, targetKd_;
+    bool dynamicGains_{false};
     bool useMitTarget_{false};
     std::mutex dampingMutex_;
     double dampingUntilSec_{0.0};

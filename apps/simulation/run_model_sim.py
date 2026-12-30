@@ -137,6 +137,8 @@ class ModelControlCore:
         self._lib.zjt_model_destroy.argtypes = [ctypes.c_void_p]
         self._lib.zjt_model_destroy.restype = None
         p_d = ctypes.POINTER(ctypes.c_double)
+        self._lib.zjt_model_mit.argtypes = [ctypes.c_void_p, p_d, p_d, p_d]
+        self._lib.zjt_model_mit.restype = ctypes.c_int
         self._lib.zjt_model_step.argtypes = [
             ctypes.c_void_p,
             p_d, p_d, p_d,
@@ -176,6 +178,13 @@ class ModelControlCore:
         )
         return rc, tq, tdq, ttau
 
+    def mit(self):
+        arrays = tuple(np.empty(12) for _ in range(3))
+        ptr = ctypes.POINTER(ctypes.c_double)
+        if self._lib.zjt_model_mit(self._handle, *(a.ctypes.data_as(ptr) for a in arrays)):
+            raise RuntimeError("Failed to read MIT command")
+        return arrays
+
     def close(self):
         if getattr(self, "_handle", None):
             self._lib.zjt_model_destroy(self._handle)
@@ -183,6 +192,30 @@ class ModelControlCore:
 
     def __del__(self):
         self.close()
+
+
+class MitServo:
+    """Latch commands at the bus rate and close joint PD at the physics rate."""
+
+    def __init__(self, limits):
+        self.limits = limits
+        self.started = None
+        self.frame = None
+
+    def latch(self, now, q, dq, tq, tdq, gains):
+        if self.started is None:
+            self.started = now
+        kp, kd, ff = gains
+        kp = kp * min(1.0, (now - self.started) / 0.35)
+        tq = np.clip(tq, -3.14, 3.14)
+        ff = np.clip(ff, -self.limits, self.limits)
+        effort = np.abs(ff + kp * (tq - q) + kd * (tdq - dq))
+        scale = self.limits / np.maximum(self.limits, effort)
+        self.frame = tq, tdq, kp * scale, kd * scale, ff * scale
+
+    def torque(self, q, dq):
+        tq, tdq, kp, kd, ff = self.frame
+        return np.clip(ff + kp * (tq - q) + kd * (tdq - dq), -self.limits, self.limits)
 
 
 class ZjtMuJoCoPlant:
@@ -332,6 +365,10 @@ def main():
 
     torque_limit = rbt_to_zjt(np.array(cfg.get("torque_limit", [21.0] * 12), dtype=np.float64))
     low_pd_en = bool(cfg.get("low_level_pd_enable", False))
+    mit = MitServo(torque_limit) if cfg.get("mit_joint_pd", False) else None
+    if mit and low_pd_en:
+        raise ValueError("mit_joint_pd and low_level_pd_enable are mutually exclusive")
+    gains = None
     low_kp = rbt_to_zjt(np.array(cfg.get("low_level_kp", [0.0] * 12), dtype=np.float64))
     low_kd = rbt_to_zjt(np.array(cfg.get("low_level_kd", [0.0] * 12), dtype=np.float64))
     rt_cfg = cfg.get("runtime", {})
@@ -526,12 +563,25 @@ def main():
 
             if step_idx % control_decim == 0:
                 rc, tq, tdq, ttau = core.step(q, dq, tau, roll, pitch, yaw, gyro, accel, mode, desired)
+                if mit:
+                    gains = core.mit()
+                    if not all(np.isfinite(a).all() for a in (*gains, tq, tdq)):
+                        rc = -2
                 if rc != 0:
+                    gains = None
                     nonfinite_steps += 1
                     ttau[:] = 0.0
 
             active = enabled and not armed_wait_reset
-            if step_idx % hw_decim == 0:
+            if mit:
+                if active and gains is not None:
+                    if step_idx % hw_decim == 0 or mit.frame is None:
+                        mit.latch(sim_time, q, dq, tq, tdq, gains)
+                    plant.set_torque(mit.torque(q, dq))
+                else:
+                    mit.started = mit.frame = None
+                    plant.set_torque(np.zeros(12))
+            elif step_idx % hw_decim == 0:
                 if active:
                     cmd_tau = ttau.copy()
                     if low_pd_en:

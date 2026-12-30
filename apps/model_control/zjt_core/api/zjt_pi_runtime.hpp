@@ -51,10 +51,17 @@ namespace zjt_pi
         const std::array<double, kJointNum * kLegNum> &targetVel() const { return targetVel_; }
         const std::array<double, kJointNum * kLegNum> &targetTau() const { return targetTau_; }
 
+        struct MitCommand
+        {
+            std::array<double, kJointNum * kLegNum> kp{}, kd{}, feedforward{};
+        };
+        const MitCommand &mit() const { return mit_; }
+
         const UserData &userData() const { return userData_; }
         const controller::PIState &robotState() const { return robotState_; }
 
     private:
+        MitCommand mit_;
         ZjtPiApi api_;
         UserData userData_{};
         controller::PIState robotState_{};

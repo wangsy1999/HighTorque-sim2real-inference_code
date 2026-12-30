@@ -18,6 +18,7 @@ struct ModelControlConfig
     double pdCtrlFreq{500.0};
     std::string urdfPath;
 
+    bool mitJointPd{false};
     bool lowLevelPdEnable{false};
     std::vector<double> lowLevelKp;
     std::vector<double> lowLevelKd;

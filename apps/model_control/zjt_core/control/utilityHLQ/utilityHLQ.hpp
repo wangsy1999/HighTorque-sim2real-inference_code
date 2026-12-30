@@ -25,7 +25,7 @@ namespace utilityHLQ
     }
 
     // 一阶低通：对象内部保存上一次滤波值。
-    // alpha=1 不滤波，alpha 越小越平滑。
+    // alpha 是历史权重，0 表示直通，越接近 1 越平滑。
     template <typename T>
     class Filter
     {

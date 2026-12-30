@@ -26,7 +26,10 @@ ModelControlConfig ModelControlConfig::loadFromFile(const std::string& path)
         throw std::runtime_error("control_frequency and pd_ctrl_freq must be > 0 in " + path);
     c.urdfPath = r.relPath("urdf_path");
 
+    if (r.has("mit_joint_pd")) r.read("mit_joint_pd", c.mitJointPd);
     r.read("low_level_pd_enable", c.lowLevelPdEnable);
+    if (c.mitJointPd && c.lowLevelPdEnable)
+        throw std::runtime_error("mit_joint_pd and low_level_pd_enable are mutually exclusive");
     r.readVec("low_level_kp", c.lowLevelKp, n);
     r.readVec("low_level_kd", c.lowLevelKd, n);
     r.readVec("torque_limit", c.torqueLimit, n);

@@ -40,7 +40,7 @@ target_include_directories(zjt_pi_control_core SYSTEM PUBLIC
 )
 
 target_compile_definitions(zjt_pi_control_core PUBLIC
-  ZJT_PI_DEFAULT_URDF="${CMAKE_CURRENT_SOURCE_DIR}/control/pi_opt/pi_12dof_release_v1.urdf"
+  ZJT_PI_DEFAULT_URDF="${CMAKE_CURRENT_SOURCE_DIR}/control/pi_opt/Pi_S_12L0A0G0H0W_261103.urdf"
 )
 
 set(PINOCCHIO_LOCAL "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/pinocchio")

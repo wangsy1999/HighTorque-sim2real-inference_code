@@ -197,7 +197,7 @@ namespace zjt_pi
 
     void Trajectory::zjtwalkpose(UI::interface &user_interface, controller::PIState &robot_state)
     {
-        const double steptime = 0.40;
+        const double steptime = 0.32;
 
         const double artgaitcoeffi = 1;
         const double swinggaitcoeffi = 0.60;
@@ -217,7 +217,7 @@ namespace zjt_pi
         robot_state.Target.Torso.Torso_vel(1) = user_interface.ndesired_vy;
         robot_state.Target.Torso.Torso_vel(5) = user_interface.ndesired_yaw;
 
-        robot_state.Target.Torso.Torso_pos(2) = 0.28; // z height (aligned with pi_12dof_release_v1 leg length)
+        robot_state.Target.Torso.Torso_pos(2) = 0.30; // 261103 躯干相对踝关节高度 (m)
         robot_state.Target.Torso.Torso_pos(3) = 0.0;  // roll
         robot_state.Target.Torso.Torso_pos(4) = 0.0;  // pitch
         if (!walk_yaw_initialized_)
@@ -232,14 +232,12 @@ namespace zjt_pi
         //             x       y         z
         standstate = {0.0, 0.0, -robot_state.Target.Torso.Torso_pos(2)};
         toeoffstate = {-robot_state.Target.Torso.Torso_vel(0) * steptime / 2, -robot_state.Target.Torso.Torso_vel(1) * steptime / 2, -robot_state.Target.Torso.Torso_pos(2)};
-        swingstate = {0.0, 0.0, -robot_state.Target.Torso.Torso_pos(2) + 0.065};
+        swingstate = {0.0, 0.0, -robot_state.Target.Torso.Torso_pos(2) + 0.05};
         touchstate = {robot_state.Target.Torso.Torso_vel(0) * steptime / 2, robot_state.Target.Torso.Torso_vel(1) * steptime / 2, -robot_state.Target.Torso.Torso_pos(2)};
         supportstate = {0.0, 0.0, -robot_state.Target.Torso.Torso_pos(2)};
 
-        // 参考 zjt_pi_new_RT 窄步宽行走（原工程 hipwidth = 0.03m）：
-        // 在 pi_12dof_release_v1 右腿 hip_roll +0.12 限位（对应 -0.0493m）外留出对称裕度，
-        // 取 stance_hipwidth = 0.050m，避免右腿顶死限位造成左右步宽不对称侧漂。
-        const Eigen::Vector2d stance_hipwidth(0.0, 0.045);
+        // 261103 足底半宽 0.030 m，落脚中心距中线至少 0.032 m。
+        const Eigen::Vector2d stance_hipwidth(0.0, 0.035);
         const Eigen::Vector2d swing_hipwidth(0.0, 0.030);
 
         // 先根据时间切换相位，再用当前相位生成下一拍轨迹。
@@ -442,7 +440,7 @@ namespace zjt_pi
             initFootXYEndTarget.block(0, 0, 2, 1) = toeoffstate.block(0, 0, 2, 1) - stance_hipwidth;
             initFootXYEndTarget.block(0, 1, 2, 1) = touchstate.block(0, 0, 2, 1) + swing_hipwidth;
             // 约束左摆动脚侧向落脚范围，保持与右腿对称且避免顶死 hip_roll 限位或双脚碰撞
-            initFootXYEndTarget(1, 1) = std::clamp(initFootXYEndTarget(1, 1), 0.046, 0.155);
+            initFootXYEndTarget(1, 1) = std::clamp(initFootXYEndTarget(1, 1), 0.032, 0.155);
 
             initFootXYMiddleTarget.block(0, 0, 2, 1) = (initFootXYStartTarget.block(0, 0, 2, 1) + initFootXYEndTarget.block(0, 0, 2, 1)) / 2.0;
             initFootXYMiddleTarget.block(0, 1, 2, 1) = (initFootXYStartTarget.block(0, 1, 2, 1) + initFootXYEndTarget.block(0, 1, 2, 1)) / 2.0;
@@ -529,7 +527,7 @@ namespace zjt_pi
             initFootXYEndTarget.block(0, 0, 2, 1) = touchstate.block(0, 0, 2, 1) - swing_hipwidth;
             initFootXYEndTarget.block(0, 1, 2, 1) = toeoffstate.block(0, 0, 2, 1) + stance_hipwidth;
             // 约束右摆动脚侧向落脚范围，保持与左腿对称且避免顶死 hip_roll 限位或双脚碰撞
-            initFootXYEndTarget(1, 0) = std::clamp(initFootXYEndTarget(1, 0), -0.155, -0.046);
+            initFootXYEndTarget(1, 0) = std::clamp(initFootXYEndTarget(1, 0), -0.155, -0.032);
 
             initFootXYMiddleTarget.block(0, 0, 2, 1) = (initFootXYStartTarget.block(0, 0, 2, 1) + initFootXYEndTarget.block(0, 0, 2, 1)) / 2.0;
             initFootXYMiddleTarget.block(0, 1, 2, 1) = (initFootXYStartTarget.block(0, 1, 2, 1) + initFootXYEndTarget.block(0, 1, 2, 1)) / 2.0;

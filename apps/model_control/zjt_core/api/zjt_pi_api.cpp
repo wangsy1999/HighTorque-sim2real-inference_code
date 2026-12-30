@@ -8,6 +8,13 @@
 
 namespace zjt_pi
 {
+    // 直通时历史权重为零，同时用本拍数据更新状态，避免重新进入 WALK/STAND 时使用旧值。
+    static double filterWeight(const UserData &cmd, double weight)
+    {
+        const auto mode = cmd.user_interface.command;
+        return (mode == rs_walk || mode == rs_stand) ? weight : 0.0;
+    }
+
     static std::vector<double> gDataRecodeVecotr;
     static std::vector<double> gDataRecordBuffer;
 
@@ -29,15 +36,18 @@ namespace zjt_pi
                                           controller::PIState &robot_state)
     {
         auto &actual = robot_state.Actual;
+        const double jointVelocityAlpha = filterWeight(user_cmd, kJointVelocityFilterAlpha);
+        const double torsoGyroAlpha = filterWeight(user_cmd, kTorsoGyroFilterAlpha);
+        const double torsoAccAlpha = filterWeight(user_cmd, kTorsoAccFilterAlpha);
 
         for (int i = 0; i < kJointNum; ++i)
         {
             actual.RLeg.Joint_pos(i) = user_cmd.leg_actual_joint_angle[RIGHT][i];
-            actual.RLeg.Joint_vel(i) = joint_vel_right_filter_[i].lowpass(user_cmd.leg_actual_joint_velocity[RIGHT][i], kJointVelocityFilterAlpha);
+            actual.RLeg.Joint_vel(i) = joint_vel_right_filter_[i].lowpass(user_cmd.leg_actual_joint_velocity[RIGHT][i], jointVelocityAlpha);
             actual.RLeg.Joint_tau(i) = user_cmd.leg_actual_joint_torque[RIGHT][i];
 
             actual.LLeg.Joint_pos(i) = user_cmd.leg_actual_joint_angle[LEFT][i];
-            actual.LLeg.Joint_vel(i) = joint_vel_left_filter_[i].lowpass(user_cmd.leg_actual_joint_velocity[LEFT][i], kJointVelocityFilterAlpha);
+            actual.LLeg.Joint_vel(i) = joint_vel_left_filter_[i].lowpass(user_cmd.leg_actual_joint_velocity[LEFT][i], jointVelocityAlpha);
             actual.LLeg.Joint_tau(i) = user_cmd.leg_actual_joint_torque[LEFT][i];
         }
 
@@ -51,13 +61,13 @@ namespace zjt_pi
         actual.Torso.Torso_vel(0) = 0.0;
         actual.Torso.Torso_vel(1) = 0.0;
         actual.Torso.Torso_vel(2) = 0.0;
-        actual.Torso.Torso_vel(3) = torso_gyro_filter_[0].lowpass(user_cmd.fWx, kTorsoGyroFilterAlpha);
-        actual.Torso.Torso_vel(4) = torso_gyro_filter_[1].lowpass(user_cmd.fWy, kTorsoGyroFilterAlpha);
-        actual.Torso.Torso_vel(5) = torso_gyro_filter_[2].lowpass(user_cmd.fWz, kTorsoGyroFilterAlpha);
+        actual.Torso.Torso_vel(3) = torso_gyro_filter_[0].lowpass(user_cmd.fWx, torsoGyroAlpha);
+        actual.Torso.Torso_vel(4) = torso_gyro_filter_[1].lowpass(user_cmd.fWy, torsoGyroAlpha);
+        actual.Torso.Torso_vel(5) = torso_gyro_filter_[2].lowpass(user_cmd.fWz, torsoGyroAlpha);
 
-        actual.Torso.Torso_acc(0) = torso_acc_filter_[0].lowpass(user_cmd.fAx, kTorsoAccFilterAlpha);
-        actual.Torso.Torso_acc(1) = torso_acc_filter_[1].lowpass(user_cmd.fAy, kTorsoAccFilterAlpha);
-        actual.Torso.Torso_acc(2) = torso_acc_filter_[2].lowpass(user_cmd.fAz, kTorsoAccFilterAlpha);
+        actual.Torso.Torso_acc(0) = torso_acc_filter_[0].lowpass(user_cmd.fAx, torsoAccAlpha);
+        actual.Torso.Torso_acc(1) = torso_acc_filter_[1].lowpass(user_cmd.fAy, torsoAccAlpha);
+        actual.Torso.Torso_acc(2) = torso_acc_filter_[2].lowpass(user_cmd.fAz, torsoAccAlpha);
         actual.Torso.Torso_acc(3) = 0.0;
         actual.Torso.Torso_acc(4) = 0.0;
         actual.Torso.Torso_acc(5) = 0.0;
@@ -94,6 +104,7 @@ namespace zjt_pi
                                            UserData &user_cmd)
     {
         auto &target = robot_state.Target;
+        const double jointTorqueAlpha = filterWeight(user_cmd, kJointTorqueFilterAlpha);
 
         for (int i = 0; i < kJointNum; ++i)
         {
@@ -105,11 +116,11 @@ namespace zjt_pi
                 left_torque = 0.0;
             user_cmd.leg_target_joint_angle[RIGHT][i] = target.RLeg.Joint_pos(i);
             user_cmd.leg_target_joint_velocity[RIGHT][i] = target.RLeg.Joint_vel(i);
-            user_cmd.leg_target_joint_torque[RIGHT][i] = joint_torque_right_filter_[i].lowpass(right_torque, kJointTorqueFilterAlpha);
+            user_cmd.leg_target_joint_torque[RIGHT][i] = joint_torque_right_filter_[i].lowpass(right_torque, jointTorqueAlpha);
 
             user_cmd.leg_target_joint_angle[LEFT][i] = target.LLeg.Joint_pos(i);
             user_cmd.leg_target_joint_velocity[LEFT][i] = target.LLeg.Joint_vel(i);
-            user_cmd.leg_target_joint_torque[LEFT][i] = joint_torque_left_filter_[i].lowpass(left_torque, kJointTorqueFilterAlpha);
+            user_cmd.leg_target_joint_torque[LEFT][i] = joint_torque_left_filter_[i].lowpass(left_torque, jointTorqueAlpha);
         }
     }
 
