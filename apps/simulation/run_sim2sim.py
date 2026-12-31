@@ -234,35 +234,7 @@ def _mj_joint_name(joint_name: str) -> str:
     return joint_name if joint_name.endswith("_joint") else f"{joint_name}_joint"
 
 
-def resolve_sim_bindings(model, mj_joint_names):
-    """Resolve actuator IDs (by joint transmission) and IMU sensor names for any Mini Pi MJCF."""
-    joint_to_act = {int(model.actuator_trnid[aid, 0]): aid for aid in range(model.nu)}
-    act_ids = []
-    for name in mj_joint_names:
-        jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
-        if jid < 0 or jid not in joint_to_act:
-            raise RuntimeError(f"Missing joint or actuator for {name}")
-        act_ids.append(int(joint_to_act[jid]))
-
-    sensor_aliases = {
-        "quat": ("orientation", "imu_quat"),
-        "gyro": ("angular-velocity", "imu_gyro"),
-        "acc": ("linear-acceleration", "imu_acc"),
-    }
-    sensors = {}
-    for key, names in sensor_aliases.items():
-        found = None
-        for sn in names:
-            if mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SENSOR, sn) >= 0:
-                found = sn
-                break
-        if found is None:
-            raise RuntimeError(f"Missing IMU sensor ({'/'.join(names)})")
-        sensors[key] = found
-    return np.array(act_ids, dtype=np.int32), sensors
-
-
-def read_sim_state(data, mj_joint_names, sensors):
+def read_sim_state(data, mj_joint_names):
     """Read joint positions/velocities and IMU state using MuJoCo named access."""
     n = len(mj_joint_names)
     q = np.empty(n, dtype=np.float64)
@@ -273,16 +245,17 @@ def read_sim_state(data, mj_joint_names, sensors):
         dq[i] = float(jnt.qvel[0])
 
     # MuJoCo framequat sensor is [w, x, y, z]; gyro & accelerometer are in imu site (body) frame
-    quat_wxyz = data.sensor(sensors["quat"]).data.copy()
-    ang_vel = data.sensor(sensors["gyro"]).data.copy()
-    lin_acc = data.sensor(sensors["acc"]).data.copy()
+    quat_wxyz = data.sensor("orientation").data.copy()
+    ang_vel = data.sensor("angular-velocity").data.copy()
+    lin_acc = data.sensor("linear-acceleration").data.copy()
     base_pos = data.body("base_link").xpos.copy()
     base_vel_world = data.body("base_link").cvel[3:6].copy()
     return q, dq, quat_wxyz, ang_vel, lin_acc, base_pos, base_vel_world
 
 
-def write_sim_torques(data, act_ids, torques):
-    data.ctrl[act_ids] = torques
+def write_sim_torques(data, mj_joint_names, torques):
+    for i, name in enumerate(mj_joint_names):
+        data.actuator(name).ctrl[0] = float(torques[i])
 
 
 def reset_sim_pose(model, data, mj_joint_names, default_dof_pos):
@@ -291,25 +264,6 @@ def reset_sim_pose(model, data, mj_joint_names, default_dof_pos):
         data.joint(name).qpos[0] = float(default_dof_pos[i])
         data.joint(name).qvel[0] = 0.0
     mujoco.mj_forward(model, data)
-    # Place feet flush on the floor when foot contact boxes & freejoint "root" exist (e.g. Pi_S XML).
-    rjid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "root")
-    if rjid >= 0:
-        lowest = math.inf
-        for gname in ("r_foot_contact", "l_foot_contact"):
-            gid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, gname)
-            if gid < 0:
-                continue
-            c = data.geom_xpos[gid]
-            R = data.geom_xmat[gid].reshape(3, 3)
-            sz = model.geom_size[gid]
-            for sx in (-1.0, 1.0):
-                for sy in (-1.0, 1.0):
-                    for sz_s in (-1.0, 1.0):
-                        lowest = min(lowest, float((c + R @ (sz * np.array([sx, sy, sz_s])))[2]))
-        if math.isfinite(lowest):
-            radr = int(model.jnt_qposadr[rjid])
-            data.qpos[radr + 2] -= lowest
-            mujoco.mj_forward(model, data)
 
 
 def push_to_web_monitor(monitor, q, dq, tau, quat_wxyz, ang_vel, lin_acc, target, state_name, enabled, cmd):
@@ -417,7 +371,7 @@ def update_viewer_hud(viewer, state_name, cmd, base_pos, base_vel_world, ang_vel
 
 def build_arg_parser():
     default_cfg = ROOT_DIR / "apps" / "locomotion" / "config" / "pi_locomotion.json"
-    default_xml = SIM2SIM_DIR / "assets" / "zjt_pi" / "Pi_S_12L0A0G0H0W_261103.xml"
+    default_xml = SIM2SIM_DIR / "assets" / "mini_pi" / "mjcf" / "pi_12dof_release_v1.xml"
 
     parser = argparse.ArgumentParser(
         description="ROS-independent Mini Pi MuJoCo Sim2Sim backed by compiled C++ PolicyCore."
@@ -491,7 +445,6 @@ def main():
             model.opt.enableflags &= ~noise_bit
 
     mj_joint_names = [_mj_joint_name(name) for name in core.joint_names]
-    act_ids, sim_sensors = resolve_sim_bindings(model, mj_joint_names)
     if args.armature >= 0.0:
         for name in mj_joint_names:
             model.joint(name).armature[0] = float(args.armature)
@@ -560,7 +513,7 @@ def main():
     cmd = np.array([args.vx, args.vy, args.vyaw], dtype=np.float64)
     core.set_command(cmd[0], cmd[1], cmd[2])
 
-    q, dq, quat_wxyz, ang_vel, lin_acc, base_pos, base_vel_world = read_sim_state(data, mj_joint_names, sim_sensors)
+    q, dq, quat_wxyz, ang_vel, lin_acc, base_pos, base_vel_world = read_sim_state(data, mj_joint_names)
     core.set_sensor(q, dq, quat_wxyz, ang_vel)
 
     target_pos = core.default_dof_pos.copy()
@@ -571,7 +524,7 @@ def main():
 
     def enter_standing_standby(sim_t_now: float):
         nonlocal motor_active, damping_only, kp_ramp_start, target_pos
-        q_now, dq_now, quat_now, w_now, _, _, _ = read_sim_state(data, mj_joint_names, sim_sensors)
+        q_now, dq_now, quat_now, w_now, _, _, _ = read_sim_state(data, mj_joint_names)
         core.set_sensor(q_now, dq_now, quat_now, w_now)
         core.begin_reset(sim_t_now)
         core.step(sim_t_now + 10.0, None)  # finish reset immediately into STANDBY
@@ -650,7 +603,7 @@ def main():
             quit_requested = True
             return
         if act == "RESET_SMOOTH":
-            q_now, dq_now, quat_now, w_now, _, _, _ = read_sim_state(data, mj_joint_names, sim_sensors)
+            q_now, dq_now, quat_now, w_now, _, _, _ = read_sim_state(data, mj_joint_names)
             core.set_sensor(q_now, dq_now, quat_now, w_now)
             dur = core.begin_reset(sim_t_now)
             motor_active = True
@@ -771,7 +724,7 @@ def main():
                 break
 
             # 1) 50 Hz RL step inside the exact C++ PolicyCore
-            q, dq, quat_wxyz, ang_vel, lin_acc, base_pos, base_vel_world = read_sim_state(data, mj_joint_names, sim_sensors)
+            q, dq, quat_wxyz, ang_vel, lin_acc, base_pos, base_vel_world = read_sim_state(data, mj_joint_names)
             core.set_sensor(q, dq, quat_wxyz, ang_vel)
 
             tripped, tilt_rad = core.check_tilt()
@@ -819,7 +772,7 @@ def main():
             tau = np.zeros(core.num_actions, dtype=np.float64)
             step_peak_tau = 0.0
             for _ in range(pd_per_rl):
-                q, dq, quat_wxyz, ang_vel, lin_acc, base_pos, base_vel_world = read_sim_state(data, mj_joint_names, sim_sensors)
+                q, dq, quat_wxyz, ang_vel, lin_acc, base_pos, base_vel_world = read_sim_state(data, mj_joint_names)
                 if motor_active and not damping_only:
                     kp_scale = 1.0
                     if kp_ramp_start is not None:
@@ -832,7 +785,7 @@ def main():
                 peak = float(np.max(np.abs(tau)))
                 step_peak_tau = max(step_peak_tau, peak)
                 max_torque_seen = max(max_torque_seen, peak)
-                write_sim_torques(data, act_ids, tau)
+                write_sim_torques(data, mj_joint_names, tau)
                 for _ in range(substeps_per_pd):
                     mujoco.mj_step(model, data)
 

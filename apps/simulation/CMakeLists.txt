@@ -3,14 +3,13 @@
 # Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
 
 cmake_minimum_required(VERSION 3.10)
-project(pi_simulation LANGUAGES C CXX)
+project(pi_simulation LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 find_package(Eigen3 REQUIRED)
-find_package(Threads REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(YAMLCPP REQUIRED yaml-cpp)
 
@@ -36,18 +35,3 @@ target_compile_options(hightorque_policy_core PRIVATE -Wall -Wextra)
 add_executable(test_policy_core tests/test_policy_core.cpp)
 target_link_libraries(test_policy_core PRIVATE hightorque_policy_core)
 target_compile_options(test_policy_core PRIVATE -Wall -Wextra)
-
-# Non-RL model control shared core (FK/QP-IK, StateEstimation, LIPM/DCM Walk, Wrench QP, WBC-QP)
-add_subdirectory("${REPO_ROOT}/apps/model_control/zjt_core" "${CMAKE_CURRENT_BINARY_DIR}/zjt_core")
-
-add_library(hightorque_model_control_core SHARED
-  c_api/model_control_c_api.cpp
-)
-target_include_directories(hightorque_model_control_core PUBLIC
-  "${CMAKE_CURRENT_SOURCE_DIR}/c_api"
-)
-target_link_libraries(hightorque_model_control_core PRIVATE
-  zjt_pi_control_core
-  Threads::Threads
-)
-target_compile_options(hightorque_model_control_core PRIVATE -Wall -Wextra)

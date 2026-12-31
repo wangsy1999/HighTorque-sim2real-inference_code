@@ -91,38 +91,3 @@ sudo apt-get install -y build-essential cmake pkg-config libeigen3-dev libyaml-c
 | `19873` | `pi_locomotion` ↔ `pi_base` | UDP RPC (`ping`/`acquire`/`release`) | 底座存活检测与电机总线交接 |
 
 更多细节参阅 [docs/monitoring_and_dry_run.md](docs/monitoring_and_dry_run.md)。
-
-### 模型控制桌面 Console
-
-在有桌面的主机上运行，使用 PyQt5、matplotlib 和 numpy。启动脚本优先使用
-`common/console/.venv`，也可通过 `CONSOLE_PYTHON` 指定 Python。首次安装可执行
-
-```bash
-uv venv common/console/.venv --python 3.13
-uv pip install --python common/console/.venv/bin/python -r common/console/requirements.txt
-```
-
-```bash
-./pi mc sim               # 默认同时打开 MuJoCo 和控制台
-./pi mc sim --no-console  # 只打开 MuJoCo
-./pi console              # 独立打开，等价于 ./pi mc console
-```
-
-默认按 `apps/model_control/config/pi_model_control.json` 的关节顺序显示。
-控制台接收本机 UDP 19870 遥测，向本机 UDP 19871 发命令。网页监控和
-Console 使用同一遥测端口，请二选一。实机命令端口只监听机器人本机，
-在电脑上直接运行 Console 不会自动连接机器人。仿真退出后控制台保持打开。
-
-控制页默认 **控制 OFF**，点到 **ON** 后该页才接收按键。仿真按
-`p` 复位，等动作完成后按 `w` 行走或 `t` 进入 WBC。其他按键有
-`i` 逆运动学、`s` 正弦测试、`x` 速度清零、`9` 使能、`0` 禁用、
-空格停止控制程序。实机上 `9` 会请求真实输出。关闭窗口或切换到 OFF
-只关闭本窗口的按键控制，不会停止机器人。没有映射参考工程的 `r=learn`，
-当前模型控制器没有这个模式。
-
-表格的 tau_des 为控制器目标总力矩，非 MIT 前馈值或电机实测值。
-数据页可以打开 CSV 绘图。无桌面联调测试使用独立的 UDP 回环端口
-
-```bash
-common/console/.venv/bin/python common/console/test_console.py
-```

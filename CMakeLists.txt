@@ -6,12 +6,11 @@
 # ================================================================================
 
 cmake_minimum_required(VERSION 3.16)
-project(pi_deploy LANGUAGES C CXX)
+project(pi_deploy LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -100,32 +99,6 @@ add_executable(pi_locomotion apps/locomotion/src/main.cpp)
 target_link_libraries(pi_locomotion PRIVATE pi_locomotion_lib)
 target_compile_options(pi_locomotion PRIVATE -Wall -Wextra)
 
-# 4b. Non-RL Model Control app (FK/QP-IK, StateEstimation, LIPM/DCM Walk, Wrench QP, WBC-QP)
-add_subdirectory(apps/model_control/zjt_core)
-
-add_library(pi_model_control_lib STATIC
-  apps/model_control/src/options.cpp
-  apps/model_control/src/config.cpp
-  apps/model_control/src/controller.cpp
-)
-target_include_directories(pi_model_control_lib PUBLIC
-  ${REPO_ROOT}/apps/model_control/include
-  ${EIGEN3_INCLUDE_DIRS}
-)
-target_link_libraries(pi_model_control_lib PUBLIC
-  pi_common
-  zjt_pi_control_core
-  Threads::Threads
-)
-target_compile_definitions(pi_model_control_lib PRIVATE
-  PI_MODEL_CONTROL_DEFAULT_CONFIG="${REPO_ROOT}/apps/model_control/config/pi_model_control.json"
-)
-target_compile_options(pi_model_control_lib PRIVATE -Wall -Wextra)
-
-add_executable(pi_model_control apps/model_control/src/main.cpp)
-target_link_libraries(pi_model_control PRIVATE pi_model_control_lib)
-target_compile_options(pi_model_control PRIVATE -Wall -Wextra)
-
 # 5. Resident Mini Pi base daemon
 add_executable(pi_base
   apps/base/src/main.cpp
@@ -148,9 +121,4 @@ if(BUILD_TESTING)
   target_link_libraries(test_runtime_components PRIVATE pi_locomotion_lib)
   target_compile_options(test_runtime_components PRIVATE -Wall -Wextra)
   add_test(NAME test_runtime_components COMMAND test_runtime_components WORKING_DIRECTORY ${REPO_ROOT})
-
-  add_executable(test_model_control tests/test_model_control.cpp)
-  target_link_libraries(test_model_control PRIVATE pi_model_control_lib)
-  target_compile_options(test_model_control PRIVATE -Wall -Wextra)
-  add_test(NAME test_model_control COMMAND test_model_control WORKING_DIRECTORY ${REPO_ROOT})
 endif()
