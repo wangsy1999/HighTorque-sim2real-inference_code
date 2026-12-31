@@ -371,14 +371,15 @@ def update_viewer_hud(viewer, state_name, cmd, base_pos, base_vel_world, ang_vel
 
 def build_arg_parser():
     default_cfg = ROOT_DIR / "apps" / "locomotion" / "config" / "pi_locomotion.json"
-    default_xml = SIM2SIM_DIR / "assets" / "mini_pi" / "mjcf" / "pi_12dof_release_v1.xml"
+    default_xml = SIM2SIM_DIR / "assets" / "pi_plus" / "pi_plus.xml"
 
     parser = argparse.ArgumentParser(
-        description="ROS-independent Mini Pi MuJoCo Sim2Sim backed by compiled C++ PolicyCore."
+        description="ROS-independent Pi Plus MuJoCo Sim2Sim backed by compiled C++ PolicyCore."
     )
     parser.add_argument("--config", type=Path, default=default_cfg, help="Path to JSON config file")
-    parser.add_argument("--xml", type=Path, default=default_xml, help="Path to Mini Pi MJCF XML")
+    parser.add_argument("--xml", type=Path, default=default_xml, help="Path to Pi Plus MJCF XML")
     parser.add_argument("--onnx", type=Path, default=None, help="Override ONNX policy file path")
+    parser.add_argument("--stand-only", action="store_true", help="Run standing/PD verification without an ONNX policy")
     parser.add_argument("--lib", type=Path, default=None, help="Override libhightorque_policy_core.so path")
 
     parser.add_argument("--headless", action="store_true", help="Run without MuJoCo GUI viewer")
@@ -397,8 +398,8 @@ def build_arg_parser():
     parser.add_argument("--no-joy", action="store_true", help="Disable Linux joystick polling")
     parser.add_argument("--no-track-camera", action="store_true", help="Disable camera following robot base")
 
-    parser.add_argument("--effort-limit", type=float, default=21.0, help="Torque clamp [Nm] (<=0 disables)")
-    parser.add_argument("--armature", type=float, default=0.01, help="Joint rotor inertia override (<0 keeps XML)")
+    parser.add_argument("--effort-limit", type=float, default=30.0, help="Torque clamp [Nm] (<=0 disables)")
+    parser.add_argument("--armature", type=float, default=-1.0, help="Joint rotor inertia override (<0 keeps XML)")
     parser.add_argument(
         "--integrator",
         choices=("implicitfast", "xml"),
@@ -419,22 +420,36 @@ def main():
     args = build_arg_parser().parse_args()
 
     core = PolicyCoreBinding(args.config, lib_path=args.lib)
-    onnx_path = resolve_onnx_path(args.config, core.policy_name, args.onnx)
     xml_path = args.xml.resolve()
     if not xml_path.is_file():
         raise FileNotFoundError(f"MJCF model not found: {xml_path}")
 
-    ort_sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
-    ort_input_name = ort_sess.get_inputs()[0].name
-    ort_input_shape = ort_sess.get_inputs()[0].shape
-    expected_obs = ort_input_shape[-1] if ort_input_shape else core.obs_dim
-    if isinstance(expected_obs, int) and expected_obs != core.obs_dim:
-        raise ValueError(f"ONNX input dim ({expected_obs}) != PolicyCore obs_dim ({core.obs_dim})")
+    onnx_path = None
+    ort_sess = None
+    onnx_infer = None
+    if not args.stand_only:
+        try:
+            onnx_path = resolve_onnx_path(args.config, core.policy_name, args.onnx)
+        except FileNotFoundError as exc:
+            if args.onnx is not None:
+                raise
+            print(f"[WARN] {exc}\n[WARN] Falling back to --stand-only mode (STANDBY PD hold).", flush=True)
+            onnx_path = None
 
-    def onnx_infer(obs_1d: np.ndarray) -> np.ndarray:
-        inp = obs_1d.reshape(1, -1).astype(np.float32, copy=False)
-        out = ort_sess.run(None, {ort_input_name: inp})[0]
-        return np.asarray(out, dtype=np.float32).reshape(-1)
+    if onnx_path is not None:
+        ort_sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+        ort_input_name = ort_sess.get_inputs()[0].name
+        ort_input_shape = ort_sess.get_inputs()[0].shape
+        expected_obs = ort_input_shape[-1] if ort_input_shape else core.obs_dim
+        if isinstance(expected_obs, int) and expected_obs != core.obs_dim:
+            raise ValueError(f"ONNX input dim ({expected_obs}) != PolicyCore obs_dim ({core.obs_dim})")
+
+        def _onnx_infer(obs_1d: np.ndarray) -> np.ndarray:
+            inp = obs_1d.reshape(1, -1).astype(np.float32, copy=False)
+            out = ort_sess.run(None, {ort_input_name: inp})[0]
+            return np.asarray(out, dtype=np.float32).reshape(-1)
+
+        onnx_infer = _onnx_infer
 
     model = mujoco.MjModel.from_xml_path(str(xml_path))
     if args.integrator == "implicitfast":
@@ -477,10 +492,11 @@ def main():
     pd_per_rl = max(1, int(round(rl_dt / (substeps_per_pd * sim_dt))))
     effective_rl_dt = substeps_per_pd * pd_per_rl * sim_dt
 
-    print("=== HighTorque Mini Pi ROS-Free Sim2Sim (Shared C++ PolicyCore) ===", flush=True)
+    print("=== HighTorque Pi Plus ROS-Free Sim2Sim (Shared C++ PolicyCore) ===", flush=True)
     print(f"  PolicyCore lib : {core.lib_path}", flush=True)
     print(f"  Config JSON    : {args.config.resolve()}", flush=True)
-    print(f"  ONNX Policy    : {onnx_path} (obs={core.obs_dim}, actions={core.num_actions})", flush=True)
+    policy_label = str(onnx_path) if onnx_path is not None else "NONE (stand-only PD hold)"
+    print(f"  ONNX Policy    : {policy_label} (obs={core.obs_dim}, actions={core.num_actions})", flush=True)
     print(f"  MJCF Model     : {xml_path}", flush=True)
     print(
         f"  Timing         : sim_dt={sim_dt*1000:.2f}ms, PD={1.0/(substeps_per_pd*sim_dt):.0f}Hz "
@@ -534,7 +550,10 @@ def main():
         kp_ramp_start = sim_t_now - kp_ramp_dur  # full kp immediately when spawning upright
 
     if args.auto_run:
-        if args.instant_stand:
+        if onnx_infer is None:
+            enter_standing_standby(0.0)
+            print("[stand-only] Started in STANDBY (no ONNX policy loaded; holding default pose).", flush=True)
+        elif args.instant_stand:
             enter_standing_standby(0.0)
             core.toggle_running()
             core.set_command(cmd[0], cmd[1], cmd[2])
@@ -624,6 +643,9 @@ def main():
             print("[ctrl] Motors relaxed (damping only), state -> IDLE.", flush=True)
             return
         if act == "TOGGLE_RUN":
+            if onnx_infer is None:
+                print("[stand-only] Cannot enter RUNNING without an ONNX policy (--onnx /path/to/policy.onnx).", flush=True)
+                return
             if core.state == PolicyCoreBinding.STATE_IDLE:
                 enter_standing_standby(sim_t_now)
             if core.toggle_running():
@@ -659,7 +681,7 @@ def main():
 
         if changed:
             joy_driving = False
-            if core.state == PolicyCoreBinding.STATE_STANDBY and act != "CMD_ZERO":
+            if onnx_infer is not None and core.state == PolicyCoreBinding.STATE_STANDBY and act != "CMD_ZERO":
                 core.toggle_running()
                 print("[ctrl] Auto-switched STANDBY -> RUNNING on velocity input.", flush=True)
             clamp_and_apply_cmd()
@@ -757,7 +779,7 @@ def main():
 
             if res["reset_completed"]:
                 print(f"[state] Reset complete at t={sim_t:.2f}s -> STANDBY", flush=True)
-                if args.auto_run:
+                if args.auto_run and onnx_infer is not None:
                     core.toggle_running()
                     clamp_and_apply_cmd()
                     print(

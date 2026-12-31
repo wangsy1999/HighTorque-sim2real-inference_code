@@ -54,6 +54,7 @@ public:
 
     bool isJoystickCentered() const;
     void pollEvents(bool isRunning, const double currentCmdVel[3], std::vector<ControlEvent>& out);
+    char lastKey() const { return lastKey_; }
 
 private:
     void pollJoystick(bool isRunning, std::vector<ControlEvent>& out);
@@ -62,6 +63,7 @@ private:
     std::unique_ptr<KeyboardInput> keyboard_;
     hightorque_hw::JoystickInput joystick_;
     bool prevStart_{false}, prevX_{false}, prevA_{false};
+    char lastKey_{0};
     double lastJoySec_{0.0}, lastKeyVelSec_{0.0};
 };
 

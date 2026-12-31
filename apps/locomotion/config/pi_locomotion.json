@@ -1,27 +1,44 @@
 {
   "reset_seconds": 3.0,
-  "policy_path": "../models/mini_pi_locomotion_20261226_rk3588.rknn",
-  "num_actions": 12,
+  "policy_path": "../models/pi_plus_amp_placeholder.rknn",
+  "num_actions": 20,
   "sim_dt": 0.005,
   "decimation": 4,
   "pd_ctrl_freq": 500.0,
-  "history_order": "term",
+  "history_order": "time",
   "history_backfill": true,
   "joint_names": [
     "l_hip_pitch", "l_hip_roll", "l_thigh", "l_calf", "l_ankle_pitch", "l_ankle_roll",
-    "r_hip_pitch", "r_hip_roll", "r_thigh", "r_calf", "r_ankle_pitch", "r_ankle_roll"
+    "l_shoulder_pitch", "l_shoulder_roll", "l_upper_arm", "l_elbow",
+    "r_hip_pitch", "r_hip_roll", "r_thigh", "r_calf", "r_ankle_pitch", "r_ankle_roll",
+    "r_shoulder_pitch", "r_shoulder_roll", "r_upper_arm", "r_elbow"
   ],
-  "joint_ids_map": [0, 6, 1, 7, 2, 8, 3, 9, 4, 10, 5, 11],
-  "joint_direction": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-  "default_joint_pos": [-0.25, -0.25, 0.0, 0.0, 0.0, 0.0, 0.65, 0.65, -0.40, -0.40, 0.0, 0.0],
-  "stiffness": [50.0, 40.0, 30.0, 50.0, 40.0, 20.0, 50.0, 40.0, 30.0, 50.0, 40.0, 20.0],
-  "damping": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+  "joint_ids_map": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
+  "joint_direction": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+  "default_joint_pos": [
+    -0.25, 0.0, 0.0, 0.65, -0.4, 0.0,
+    0.0, 0.2, 0.0, -1.2,
+    -0.25, 0.0, 0.0, 0.65, -0.4, 0.0,
+    0.0, -0.2, 0.0, -1.2
+  ],
+  "stiffness": [
+    80.0, 80.0, 80.0, 80.0, 60.0, 60.0,
+    30.0, 30.0, 30.0, 30.0,
+    80.0, 80.0, 80.0, 80.0, 60.0, 60.0,
+    30.0, 30.0, 30.0, 30.0
+  ],
+  "damping": [
+    1.1, 1.1, 1.1, 1.1, 1.2, 1.2,
+    0.6, 0.6, 0.6, 0.6,
+    1.1, 1.1, 1.1, 1.1, 1.2, 1.2,
+    0.6, 0.6, 0.6, 0.6
+  ],
   "commands": {
     "base_velocity": {
       "ranges": {
-        "lin_vel_x": [-0.30, 0.60],
+        "lin_vel_x": [-0.50, 0.50],
         "lin_vel_y": [-0.30, 0.30],
-        "ang_vel_z": [-0.50, 0.50]
+        "ang_vel_z": [-1.20, 1.20]
       }
     }
   },
@@ -29,30 +46,40 @@
     "JointPositionAction": {
       "scale": 0.25,
       "raw_clip": 100.0,
-      "clip_output_lower": [-1.25, -0.45, -0.65, -0.65, -1.15, -0.40, -1.25, -0.45, -0.65, -0.65, -1.15, -0.40],
-      "clip_output_upper": [ 0.75,  0.45,  0.65,  1.95,  0.35,  0.40,  0.75,  0.45,  0.65,  1.95,  0.35,  0.40]
+      "clip_output_lower": [
+        -3.12, -0.31, -2.87, -2.49, -0.97, -0.78,
+        -4.18, -0.36, -2.61, -1.91,
+        -3.12, -3.14, -2.87, -2.49, -0.97, -0.78,
+        -4.18, -3.40, -2.61, -1.91
+      ],
+      "clip_output_upper": [
+         2.94,  3.14,  2.87,  2.49,  0.92,  0.78,
+         1.04,  3.40,  2.61,  1.91,
+         2.94,  0.31,  2.87,  2.49,  0.92,  0.78,
+         1.04,  0.36,  2.61,  1.91
+      ]
     }
   },
   "observations": {
-    "clip": 0.0,
+    "clip": 100.0,
     "history_length": 5,
-    "base_ang_vel": { "scale": 0.2 },
+    "base_ang_vel": { "scale": 1.0 },
     "projected_gravity": { "scale": 1.0 },
     "velocity_commands": { "lin_scale": 1.0, "ang_scale": 1.0 },
     "joint_pos_rel": { "scale": 1.0 },
-    "joint_vel_rel": { "scale": 0.05 },
+    "joint_vel_rel": { "scale": 1.0 },
     "last_action": { "scale": 1.0 },
-    "gait_phase": { "enabled": true, "period": 0.6 }
+    "gait_phase": { "enabled": false, "period": 0.6 }
   },
   "hardware": {
-    "robot_param_path": "../../../hardware/config/12dof_STM32H730_pi_lubancat_params.yaml",
-    "imu_port": "/dev/ttyS7",
+    "robot_param_path": "../../../hardware/config/22dof_pi_plus_params.yaml",
+    "imu_port": "/dev/ttyUSB0",
     "imu_baud": 460800,
     "joy_device": "/dev/input/js0",
     "can_iface": "can0",
-    "oled_port": "/dev/ttyS4",
-    "map_index": [5, 4, 3, 2, 1, 0, 11, 10, 9, 8, 7, 6],
-    "motor_direction": [1, 1, -1, -1, 1, 1, -1, 1, -1, 1, -1, 1],
+    "oled_port": "/dev/ttyTHS0",
+    "map_index": [5, 4, 3, 2, 1, 0, 12, 13, 14, 15, 11, 10, 9, 8, 7, 6, 16, 17, 18, 19],
+    "motor_direction": [1, 1, -1, -1, 1, 1, 1, -1, -1, -1, -1, 1, -1, 1, -1, 1, -1, -1, -1, 1],
     "max_reset_speed": 0.50,
     "stop_kd": 1.0,
     "tilt_protect_enable": true,

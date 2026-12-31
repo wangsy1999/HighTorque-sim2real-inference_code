@@ -75,6 +75,7 @@ public:
     }
 
     ConfigReader sub(const char* key) const { return {requireNode(node_, key, ctx_), ctx_}; }
+    const YAML::Node& node() const { return node_; }
 
     bool has(const char* key) const { return node_[key].IsDefined(); }
     template <typename T> T get(const char* key) const { return requireScalar<T>(node_, key, ctx_); }

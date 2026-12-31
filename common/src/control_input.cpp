@@ -109,10 +109,12 @@ int runJoystickCheck(const std::string& devicePath, const std::atomic<bool>& qui
 void ControlInputHub::pollEvents(bool isRunning, const double cur[3], std::vector<ControlEvent>& out)
 {
     out.clear();
+    lastKey_ = 0;
     if (keyboard_)
     {
         if (const char key = keyboard_->readKey(); key != 0)
         {
+            lastKey_ = key;
             auto ev = parseKeyboardKey(key, isRunning, cur);
             if (ev.action != ControlAction::None)
             {

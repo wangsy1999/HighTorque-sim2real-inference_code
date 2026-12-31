@@ -1,6 +1,6 @@
 # ROS-Independent MuJoCo Sim2Sim (Shared C++ PolicyCore + `uv`)
 
-本目录提供**完全不依赖 ROS、也不依赖 conda** 的 Mini Pi 12-DoF MuJoCo Sim2Sim 验证工具，底层直接编译并调用与实机控制器**完全同源的 C++ 核心库** `PolicyCore`（`apps/locomotion/src/policy.cpp`），统一复用：
+本目录提供**完全不依赖 ROS、也不依赖 conda** 的 Pi Plus 20-DoF MuJoCo Sim2Sim 验证工具，底层直接编译并调用与实机控制器**完全同源的 C++ 核心库** `PolicyCore`（`apps/locomotion/src/policy.cpp`），统一复用：
 - 同一份 JSON 配置（`apps/locomotion/config/pi_locomotion.json`）
 - 同一份观测构建、47×5 `term-major` 历史堆叠与 `history_backfill`
 - 同一份 `smoothstep` 平滑复位、`joint_ids_map`、`action_scale` 与倾角保护

@@ -1,0 +1,128 @@
+{
+  "reset_seconds": 3.0,
+  "policy_path": "../models/pi_plus_kungfu.onnx",
+  "motion_path": "../motion/pi_plus_kungfu.bmotion",
+  "loop_motion": false,
+  "init_to_motion_start": false,
+  "num_actions": 20,
+  "sim_dt": 0.005,
+  "decimation": 4,
+  "pd_ctrl_freq": 500.0,
+  "joint_names": [
+    "l_hip_pitch", "l_shoulder_pitch", "r_hip_pitch", "r_shoulder_pitch",
+    "l_hip_roll", "l_shoulder_roll", "r_hip_roll", "r_shoulder_roll",
+    "l_thigh", "l_upper_arm", "r_thigh", "r_upper_arm",
+    "l_calf", "l_elbow", "r_calf", "r_elbow",
+    "l_ankle_pitch", "r_ankle_pitch", "l_ankle_roll", "r_ankle_roll"
+  ],
+  "joint_ids_map": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
+  "joint_direction": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+  "default_joint_pos": [
+    -0.25, 0.0, -0.25, 0.0,
+     0.0,  0.2,  0.0, -0.2,
+     0.0,  0.0,  0.0,  0.0,
+     0.65, -1.2, 0.65, -1.2,
+    -0.4, -0.4,  0.0,  0.0
+  ],
+  "stiffness": [
+    80.0, 30.0, 80.0, 30.0,
+    80.0, 30.0, 80.0, 30.0,
+    80.0, 30.0, 80.0, 30.0,
+    80.0, 30.0, 80.0, 30.0,
+    60.0, 60.0, 60.0, 60.0
+  ],
+  "damping": [
+    1.1, 0.6, 1.1, 0.6,
+    1.1, 0.6, 1.1, 0.6,
+    1.1, 0.6, 1.1, 0.6,
+    1.1, 0.6, 1.1, 0.6,
+    1.2, 1.2, 1.2, 1.2
+  ],
+  "effort_limit": [
+    30.0, 20.0, 30.0, 20.0,
+    30.0, 20.0, 30.0, 20.0,
+    30.0, 20.0, 30.0, 20.0,
+    30.0, 20.0, 30.0, 20.0,
+    30.0, 30.0, 30.0, 30.0
+  ],
+  "actions": {
+    "JointPositionAction": {
+      "raw_clip": 100.0,
+      "scale": [
+        0.09375, 0.16666666666666666, 0.09375, 0.16666666666666666,
+        0.09375, 0.16666666666666666, 0.09375, 0.16666666666666666,
+        0.09375, 0.16666666666666666, 0.09375, 0.16666666666666666,
+        0.09375, 0.16666666666666666, 0.09375, 0.16666666666666666,
+        0.125,   0.125,               0.125,   0.125
+      ],
+      "clip_output_lower": [
+        -3.12, -4.18, -3.12, -4.18,
+        -0.31, -0.36, -3.14, -3.40,
+        -2.87, -2.61, -2.87, -2.61,
+        -2.49, -1.91, -2.49, -1.91,
+        -0.97, -0.97, -0.78, -0.78
+      ],
+      "clip_output_upper": [
+         2.94,  1.04,  2.94,  1.04,
+         3.14,  3.40,  0.31,  0.36,
+         2.87,  2.61,  2.87,  2.61,
+         2.49,  1.91,  2.49,  1.91,
+         0.92,  0.92,  0.78,  0.78
+      ]
+    }
+  },
+  "observations": {
+    "clip": 0.0,
+    "base_ang_vel": { "scale": 1.0 },
+    "joint_pos_rel": { "scale": 1.0 },
+    "joint_vel_rel": { "scale": 1.0 },
+    "last_action": { "scale": 1.0 }
+  },
+  "hardware": {
+    "robot_param_path": "../../../hardware/config/22dof_pi_plus_params.yaml",
+    "imu_port": "/dev/ttyUSB0",
+    "imu_baud": 460800,
+    "joy_device": "/dev/input/js0",
+    "can_iface": "can0",
+    "oled_port": "/dev/ttyTHS0",
+    "map_index": [
+       5, 12, 11, 16,
+       4, 13, 10, 17,
+       3, 14,  9, 18,
+       2, 15,  8, 19,
+       1,  7,  0,  6
+    ],
+    "motor_direction": [
+       1,  1, -1, -1,
+       1, -1,  1, -1,
+      -1, -1, -1, -1,
+      -1, -1,  1,  1,
+       1, -1,  1,  1
+    ],
+    "urdf_offset": [
+       0.0,  1.57, 0.0,  1.57,
+       0.0, -1.57, 0.0,  1.57,
+       0.0,  0.0,  0.0,  0.0,
+       0.0,  0.0,  0.0,  0.0,
+       0.0,  0.0,  0.0,  0.0
+    ],
+    "aux_hold_joints": [
+      { "name": "head_yaw",   "map_index": 20, "motor_direction": 1, "target_pos": 0.0, "stiffness": 6.0, "damping": 0.6 },
+      { "name": "head_pitch", "map_index": 21, "motor_direction": 1, "target_pos": 0.0, "stiffness": 6.0, "damping": 0.6 }
+    ],
+    "max_reset_speed": 0.50,
+    "stop_kd": 1.0,
+    "tilt_protect_enable": true,
+    "max_tilt_rad": 1.15,
+    "fault_protect_enable": false,
+    "startup_timeout_s": 10.0,
+    "state_timeout_ms": 500
+  },
+  "runtime": {
+    "dry_run": true,
+    "monitor_host": "127.0.0.1",
+    "monitor_port": 19870,
+    "imu_udp_port": 19872,
+    "bus_ctrl_port": 19873
+  }
+}

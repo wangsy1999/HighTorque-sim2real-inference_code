@@ -29,7 +29,7 @@ float pidScale(float inData, MotorType type)
 {
     switch (type)
     {
-        case MotorType::M3536_32:   return inData / 0.004581f;
+        case MotorType::M3536_32:   return inData / 0.4581f;
         case MotorType::M5046_20:   return inData / 0.5330f;
         case MotorType::M4538_19:   return inData / 0.4938f;
         case MotorType::M5047_36:   return inData / 0.4938f;
@@ -38,7 +38,7 @@ float pidScale(float inData, MotorType type)
         case MotorType::M4438_32:   return inData / 0.5584f;
         case MotorType::M5047_36_2: return inData / 0.8030f;
         case MotorType::M6056_36:   return inData / 0.6770f;
-        case MotorType::M7256_35:   return inData / 0.00677f;
+        case MotorType::M7256_35:   return inData / 0.6770f;
         case MotorType::M60SG_35:
         case MotorType::M60BM_35:   return inData / 0.7942f;
         case MotorType::M5043_20:   return inData / 0.9660f;

@@ -7,8 +7,10 @@ set -euo pipefail
 
 repo_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 locomotion_bin="$repo_dir/build/pi_locomotion"
+beyondmimic_bin="$repo_dir/build/pi_beyondmimic"
 base_bin="$repo_dir/build/pi_base"
 default_config="$repo_dir/apps/locomotion/config/pi_locomotion.json"
+beyondmimic_config="$repo_dir/apps/beyondmimic/config/pi_plus_beyondmimic.json"
 
 usage() {
     cat <<'HELP'
@@ -18,6 +20,8 @@ Usage:
   ./pi read-only [options]        Read-only hardware check (IMU + motors, zero torque)
   ./pi real [options]             Hardware locomotion control (starts in safe DRY-RUN)
   ./pi sim [options]              MuJoCo Sim2Sim verification (apps/simulation/run.sh)
+  ./pi beyondmimic <subcmd>       BeyondMimic motion tracking (alias: bm):
+       check | read-only | joystick | real | sim [--loop]
   ./pi base [options]             Resident base daemon (BMS + OLED + IMU + read-only monitor)
   ./pi monitor [HOST] [PORT]      Read-only web joint & IMU monitor (default: 0.0.0.0 8765)
   ./pi build [cmake args...]      Build C++ binaries and run offline unit tests
@@ -31,6 +35,46 @@ HELP
 }
 
 if (($# == 0)); then usage; exit 0; fi
+if [[ "$1" == "beyondmimic" || "$1" == "bm" ]]; then
+    shift
+    sub="${1:-sim}"
+    if (($# > 0)); then shift; fi
+    case "$sub" in
+        help|-h|--help)
+            echo "Usage: ./pi beyondmimic <check|read-only|joystick|real|sim> [options]"
+            exit 0
+            ;;
+        sim)
+            [[ -f "$repo_dir/apps/simulation/build/libhightorque_beyondmimic_core.so" ]] || bash "$repo_dir/apps/simulation/build.sh"
+            exec uv run --project "$repo_dir/apps/simulation" python "$repo_dir/apps/simulation/run_beyondmimic.py" "$@"
+            ;;
+        check)
+            [[ -x "$beyondmimic_bin" ]] || { echo "Missing executable: $beyondmimic_bin (run: ./pi build)" >&2; exit 1; }
+            exec "$beyondmimic_bin" --check-policy --config "$beyondmimic_config" "$@"
+            ;;
+        read-only)
+            [[ -x "$beyondmimic_bin" ]] || { echo "Missing executable: $beyondmimic_bin (run: ./pi build)" >&2; exit 1; }
+            exec "$beyondmimic_bin" --read-only --config "$beyondmimic_config" "$@"
+            ;;
+        joystick)
+            [[ -x "$beyondmimic_bin" ]] || { echo "Missing executable: $beyondmimic_bin (run: ./pi build)" >&2; exit 1; }
+            if (($# > 0)); then
+                exec "$beyondmimic_bin" --check-joystick --config "$beyondmimic_config" --joystick "$1"
+            else
+                exec "$beyondmimic_bin" --check-joystick --config "$beyondmimic_config"
+            fi
+            ;;
+        real|run)
+            [[ -x "$beyondmimic_bin" ]] || { echo "Missing executable: $beyondmimic_bin (run: ./pi build)" >&2; exit 1; }
+            exec "$beyondmimic_bin" --config "$beyondmimic_config" "$@"
+            ;;
+        *)
+            echo "Unknown beyondmimic subcommand: $sub (expected: check|read-only|joystick|real|sim)" >&2
+            exit 2
+            ;;
+    esac
+fi
+
 if [[ "$1" == locomotion ]]; then
     shift
     if (($# == 0)); then usage; exit 0; fi

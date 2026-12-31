@@ -65,23 +65,36 @@ void testCrcAndMotorScaling()
     CHECK(tx.head.s.len == 6 * sizeof(hightorque_hw::MotorPosVelTqeRpd), "MIT frame len = 60");
     CHECK(tx.data.pos_val_tqe_rpd[2].pos == posRaw, "Motor id=3 writes slot[2]");
     CHECK(tx.data.pos_val_tqe_rpd[0].pos == static_cast<int16_t>(0x8000), "Unwritten slot keeps 0x8000");
+
+    // Regression: M3536_32 / M7256_35 pidScale must not be 100x too large.
+    const int16_t headKp = hightorque_hw::kpFloatToInt(6.0f, hightorque_hw::MotorType::M3536_32);
+    const int16_t headKd = hightorque_hw::kdFloatToInt(0.6f, hightorque_hw::MotorType::M3536_32);
+    CHECK(headKp > 700 && headKp < 950, "M3536_32 kp=6.0 scales to ~823 (not saturated 32700)");
+    CHECK(headKd > 60 && headKd < 100, "M3536_32 kd=0.6 scales to ~82 (not 8230)");
+    const int16_t m7256Kp = hightorque_hw::kpFloatToInt(6.0f, hightorque_hw::MotorType::M7256_35);
+    CHECK(m7256Kp > 450 && m7256Kp < 650, "M7256_35 kp=6.0 scales to ~557");
 }
 
 void testHardwareYamlLoading()
 {
     hightorque_hw::RobotHardwareConfig cfg;
     std::string err;
-    const std::string yamlPath = "hardware/config/12dof_STM32H730_pi_lubancat_params.yaml";
+    const std::string yamlPath = "hardware/config/22dof_pi_plus_params.yaml";
     bool ok = hightorque_hw::RobotHardwareConfig::loadFromYaml(yamlPath, cfg, &err);
     CHECK(ok, ("loadFromYaml failed: " + err).c_str());
     if (ok)
     {
         CHECK(cfg.baudrate == 4000000, "baudrate == 4000000");
         CHECK(cfg.canboards.size() == 1, "1 CANboard");
-        CHECK(cfg.canboards[0].ports.size() == 2, "2 CANports");
+        CHECK(cfg.canboards[0].ports.size() == 5, "5 CANports");
         CHECK(cfg.canboards[0].ports[0].motors.size() == 6, "CANport 1 has 6 motors");
         CHECK(cfg.canboards[0].ports[1].motors.size() == 6, "CANport 2 has 6 motors");
-        CHECK(cfg.canboards[0].ports[0].motors[0].type == "5047_36_2", "motor1 type 5047_36_2");
+        CHECK(cfg.canboards[0].ports[2].motors.size() == 4, "CANport 3 has 4 motors");
+        CHECK(cfg.canboards[0].ports[3].motors.size() == 4, "CANport 4 has 4 motors");
+        CHECK(cfg.canboards[0].ports[4].motors.size() == 2, "CANport 5 has 2 motors");
+        CHECK(cfg.canboards[0].ports[0].motors[0].type == "5047_36_2", "CANport 1 motor1 type 5047_36_2");
+        CHECK(cfg.canboards[0].ports[2].motors[0].type == "4438_30", "CANport 3 motor1 type 4438_30");
+        CHECK(cfg.canboards[0].ports[4].motors[0].type == "3536_32", "CANport 5 motor1 type 3536_32");
     }
 }
 
@@ -158,17 +171,17 @@ void testPowerBmsAndOled()
 void testGroupedJsonPolicyConfig()
 {
     auto cfg = pi_locomotion::PolicyConfig::loadFromFile("apps/locomotion/config/pi_locomotion.json");
-    CHECK(cfg.numActions == 12 && cfg.numSingleObs == 47 && cfg.frameStack == 5 && cfg.totalObsDim() == 235,
-          "PolicyConfig 47x5=235");
-    CHECK(cfg.historyOrder == "term" && cfg.historyBackfill && cfg.useGaitPhase,
-          "PolicyConfig term-major gait_phase settings");
-    CHECK(std::abs(cfg.rbtAngVelScale - 0.2) < 1e-9 && std::abs(cfg.rbtLinVelScale - 0.05) < 1e-9,
+    CHECK(cfg.numActions == 20 && cfg.numSingleObs == 69 && cfg.frameStack == 5 && cfg.totalObsDim() == 345,
+          "PolicyConfig 69x5=345");
+    CHECK(cfg.historyOrder == "time" && cfg.historyBackfill && !cfg.useGaitPhase,
+          "PolicyConfig time-order without gait_phase settings");
+    CHECK(std::abs(cfg.rbtAngVelScale - 1.0) < 1e-9 && std::abs(cfg.rbtLinVelScale - 1.0) < 1e-9,
           "Grouped observations scales parsed");
-    CHECK(std::abs(cfg.actionScale - 0.25) < 1e-9 && std::abs(cfg.cmdVelXMax - 0.60) < 1e-9,
+    CHECK(std::abs(cfg.actionScale - 0.25) < 1e-9 && std::abs(cfg.cmdVelXMax - 0.50) < 1e-9,
           "Grouped action & velocity command ranges parsed");
-    CHECK(std::abs(cfg.kp[0] - 50.0) < 1e-9 && std::abs(cfg.kp[5] - 20.0) < 1e-9,
+    CHECK(std::abs(cfg.kp[0] - 80.0) < 1e-9 && std::abs(cfg.kp[4] - 60.0) < 1e-9 && std::abs(cfg.kp[6] - 30.0) < 1e-9,
           "Stiffness/damping arrays parsed");
-    CHECK(cfg.policyPath.find("apps/locomotion/models/mini_pi_locomotion_20261226_rk3588.rknn") != std::string::npos,
+    CHECK(cfg.policyPath.find("apps/locomotion/models/pi_plus_amp_placeholder.rknn") != std::string::npos,
           "Relative policy_path resolved against JSON directory");
 
     bool threwOnMissing = false;

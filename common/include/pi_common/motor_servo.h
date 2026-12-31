@@ -21,6 +21,15 @@
 namespace pi_common
 {
 
+struct AuxHoldJoint
+{
+    int motorIndex{-1};
+    int direction{1};
+    double targetPos{0.0};
+    double kp{0.0};
+    double kd{0.0};
+};
+
 struct MotorServoConfig
 {
     std::string robotParamFile;
@@ -29,6 +38,7 @@ struct MotorServoConfig
     std::vector<double> kp, kd, initialTargetRbtPos;
     double pdCtrlFreq{500.0}, startupTimeout{10.0}, protectKd{1.0}, maxTiltRad{0.80};
     bool tiltProtectEnable{true}, faultProtectEnable{false};
+    std::vector<AuxHoldJoint> auxHoldJoints;
 };
 
 struct PdTimingStats

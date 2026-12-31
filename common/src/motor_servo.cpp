@@ -198,6 +198,7 @@ void MotorServo::pdControlLoop()
     double prevTickSec = 0.0;
     const int n = cfg_.jointMap.numJoints;
     std::vector<double> rbtTarget(static_cast<size_t>(n), 0.0);
+    std::vector<double> auxStartPos(cfg_.auxHoldJoints.size(), 0.0);
 
     while (pdRunning_.load() && !(externalQuit_ && externalQuit_->load()))
     {
@@ -238,8 +239,24 @@ void MotorServo::pdControlLoop()
         if (mode == Mode::Active)
         {
             const double now = monotonicNowSec();
-            if (prevMode != Mode::Active) rampStartSec = now;
+            if (prevMode != Mode::Active)
+            {
+                rampStartSec = now;
+                for (size_t k = 0; k < cfg_.auxHoldJoints.size(); ++k)
+                {
+                    const int mi = cfg_.auxHoldJoints[k].motorIndex;
+                    if (mi >= 0 && static_cast<size_t>(mi) < rb_->motorCount())
+                    {
+                        const auto st = rb_->motor(static_cast<size_t>(mi))->getState();
+                        auxStartPos[k] = (std::abs(st.position) < 900.0f)
+                                             ? static_cast<double>(st.position) * cfg_.auxHoldJoints[k].direction
+                                             : cfg_.auxHoldJoints[k].targetPos;
+                    }
+                }
+            }
             const double kpScale = std::clamp((now - rampStartSec) / 0.35, 0.0, 1.0);
+            const double auxU = std::clamp((now - rampStartSec) / 1.0, 0.0, 1.0);
+            const double auxBlend = auxU * auxU * (3.0 - 2.0 * auxU);
             {
                 std::lock_guard<std::mutex> lk(targetMutex_);
                 rbtTarget = targetRbtPos_;
@@ -252,6 +269,16 @@ void MotorServo::pdControlLoop()
                 rb_->motor(static_cast<size_t>(cfg_.jointMap.mapIndex[idx]))
                     ->setPosVelTqeKpKd(mtrPos, 0, 0, static_cast<float>(cfg_.kp[idx] * kpScale),
                                        static_cast<float>(cfg_.kd[idx]));
+            }
+            for (size_t k = 0; k < cfg_.auxHoldJoints.size(); ++k)
+            {
+                const auto& aux = cfg_.auxHoldJoints[k];
+                if (aux.motorIndex < 0 || static_cast<size_t>(aux.motorIndex) >= rb_->motorCount()) continue;
+                const double qCmd = (1.0 - auxBlend) * auxStartPos[k] + auxBlend * aux.targetPos;
+                const float mtrPos = static_cast<float>(std::clamp(qCmd, -3.14, 3.14) * aux.direction);
+                rb_->motor(static_cast<size_t>(aux.motorIndex))
+                    ->setPosVelTqeKpKd(mtrPos, 0, 0, static_cast<float>(aux.kp * kpScale),
+                                       static_cast<float>(aux.kd));
             }
             rb_->sendMotorCommands();
         }

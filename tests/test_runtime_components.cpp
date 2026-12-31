@@ -47,9 +47,10 @@ void testJointMapConfig()
     std::string err;
     const std::string cfgPath = "apps/locomotion/config/pi_locomotion.json";
     auto jm = pi_common::JointMapConfig::loadFromConfig(cfgPath);
-    CHECK(jm.numJoints == 12, "JointMapConfig numJoints == 12");
-    CHECK(jm.validateMotorCount(12, &err), "validateMotorCount(12) passes");
-    CHECK(!jm.validateMotorCount(10, &err), "validateMotorCount(10) rejects");
+    CHECK(jm.numJoints == 20, "JointMapConfig numJoints == 20");
+    CHECK(jm.validateMotorCount(20, &err), "validateMotorCount(20) passes");
+    CHECK(jm.validateMotorCount(22, &err), "validateMotorCount(22) passes");
+    CHECK(!jm.validateMotorCount(12, &err), "validateMotorCount(12) rejects");
 
     bool threwOnMissing = false;
     try { (void)pi_common::JointMapConfig::loadFromConfig("/nonexistent/config.json"); }
@@ -287,11 +288,11 @@ void testCheckPolicyEndToEnd()
     public:
         bool load(const std::string&, int obsDim, int actDim, std::string*) override
         {
-            return obsDim == 235 && actDim == 12;
+            return obsDim == 345 && actDim == 20;
         }
         bool infer(const float*, int obsSize, float* rawOut, int actSize) override
         {
-            if (obsSize != 235 || actSize != 12) return false;
+            if (obsSize != 345 || actSize != 20) return false;
             for (int i = 0; i < actSize; ++i) rawOut[i] = 0.2f;
             return true;
         }

@@ -35,3 +35,19 @@ target_compile_options(hightorque_policy_core PRIVATE -Wall -Wextra)
 add_executable(test_policy_core tests/test_policy_core.cpp)
 target_link_libraries(test_policy_core PRIVATE hightorque_policy_core)
 target_compile_options(test_policy_core PRIVATE -Wall -Wextra)
+
+# Shared C++ BeyondMimicCore library for MuJoCo motion-tracking Sim2Sim
+add_library(hightorque_beyondmimic_core SHARED
+  c_api/beyondmimic_core_c_api.cpp
+  "${REPO_ROOT}/apps/beyondmimic/src/policy.cpp"
+  "${REPO_ROOT}/common/src/udp_transport.cpp"
+)
+target_include_directories(hightorque_beyondmimic_core PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/c_api"
+  "${REPO_ROOT}/apps/beyondmimic/include"
+  "${REPO_ROOT}/common/include"
+  ${EIGEN3_INCLUDE_DIRS}
+  ${YAMLCPP_INCLUDE_DIRS}
+)
+target_link_libraries(hightorque_beyondmimic_core PRIVATE ${YAMLCPP_LIBRARIES})
+target_compile_options(hightorque_beyondmimic_core PRIVATE -Wall -Wextra)

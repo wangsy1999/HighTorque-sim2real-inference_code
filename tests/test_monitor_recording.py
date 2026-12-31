@@ -67,7 +67,7 @@ class ConfigLoadingTests(unittest.TestCase):
     def test_strict_config_loader_rejects_missing(self):
         with self.assertRaises(FileNotFoundError):
             load_monitor_config("/nonexistent/pi_locomotion.json")
-        self.assertEqual(len(TEST_CFG["joint_names"]), 12)
+        self.assertEqual(len(TEST_CFG["joint_names"]), 20)
         self.assertEqual(TEST_CFG["monitor_port"], 19870)
 
 
@@ -115,9 +115,9 @@ class DryRunAndTargetPrecedenceTests(unittest.TestCase):
             )
             try:
                 monitor.on_enable(enabled=False, state="RUNNING", cmd_vel=[0.3, 0.0, 0.1])
-                monitor.on_dry_target([0.4] * 12)
+                monitor.on_dry_target([0.4] * 20)
                 monitor.on_imu(quat=[1.0, 0.0, 0.0, 0.0], gyro=[0.0, 0.0, 0.0], accel=[0.0, 0.0, 9.81])
-                monitor.on_state([0.1] * 12, [0.2] * 12)
+                monitor.on_state([0.1] * 20, [0.2] * 20)
                 with monitor.lock:
                     snap = monitor.snapshot_locked()
                 self.assertTrue(snap["dry_run"])
@@ -129,14 +129,14 @@ class DryRunAndTargetPrecedenceTests(unittest.TestCase):
                 self.assertAlmostEqual(snap["joints"][0]["error"], 0.3)
                 self.assertFalse(snap["joints"][0]["active"])
                 self.assertIsNone(snap["joints"][0]["tau"])
-                self.assertEqual(snap["joints"][0]["kp"], 50.0)
-                self.assertEqual(snap["joints"][5]["kp"], 20.0)
-                self.assertEqual(snap["joints"][5]["kd"], 1.0)
+                self.assertEqual(snap["joints"][0]["kp"], 80.0)
+                self.assertEqual(snap["joints"][5]["kp"], 60.0)
+                self.assertEqual(snap["joints"][5]["kd"], 1.2)
 
                 monitor.next_capture = 0.0
                 monitor.on_enable(enabled=True, state="STANDBY", cmd_vel=[0.0, 0.0, 0.0])
-                monitor.on_target([-0.2] * 12)
-                monitor.on_state([0.0] * 12, [0.0] * 12, [1.25] * 12)
+                monitor.on_target([-0.2] * 20)
+                monitor.on_state([0.0] * 20, [0.0] * 20, [1.25] * 20)
                 with monitor.lock:
                     snap = monitor.snapshot_locked()
                 self.assertFalse(snap["dry_run"])
@@ -148,9 +148,9 @@ class DryRunAndTargetPrecedenceTests(unittest.TestCase):
 
                 monitor.next_capture = 0.0
                 monitor.on_udp_packet({"type": "enable", "enabled": False, "state": "RUNNING", "cmd_vel": [0.2, -0.1, 0.05]})
-                monitor.on_udp_packet({"type": "dry_target", "state": "RUNNING", "q": [0.35] * 12})
+                monitor.on_udp_packet({"type": "dry_target", "state": "RUNNING", "q": [0.35] * 20})
                 monitor.on_udp_packet({"type": "imu", "quat": [1.0, 0.0, 0.0, 0.0], "gyro": [0.01, 0.02, 0.03], "accel": [0.0, 0.0, 9.81]})
-                monitor.on_udp_packet({"type": "state", "q": [0.05] * 12, "dq": [0.1] * 12, "tau": [0.5] * 12})
+                monitor.on_udp_packet({"type": "state", "q": [0.05] * 20, "dq": [0.1] * 20, "tau": [0.5] * 20})
                 with monitor.lock:
                     snap = monitor.snapshot_locked()
                 self.assertTrue(snap["dry_run"])
@@ -195,9 +195,9 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(rows[0]["output_enabled"], "0")
         self.assertEqual(rows[0]["joint_0_l_hip_pitch_q_rad"], "-0.123456")
         self.assertEqual(rows[0]["joint_0_l_hip_pitch_q_target_rad"], "0.25")
-        self.assertEqual(rows[0]["joint_0_l_hip_pitch_kp"], "50.0")
-        self.assertEqual(rows[0]["joint_0_l_hip_pitch_kd"], "1.0")
-        self.assertEqual(rows[0]["joint_5_l_ankle_roll_kp"], "20.0")
+        self.assertEqual(rows[0]["joint_0_l_hip_pitch_kp"], "80.0")
+        self.assertEqual(rows[0]["joint_0_l_hip_pitch_kd"], "1.1")
+        self.assertEqual(rows[0]["joint_5_l_ankle_roll_kp"], "60.0")
         self.assertEqual(rows[0]["joint_0_l_hip_pitch_tau_Nm"], "1.5")
         self.assertEqual(rows[0]["joint_1_l_hip_roll_q_target_rad"], "")
         self.assertEqual(rows[0]["joint_1_l_hip_roll_tau_Nm"], "")
@@ -287,9 +287,9 @@ class HttpRecordingTests(unittest.TestCase):
                 error.exception.close()
 
                 monitor.on_enable(enabled=False, state="RUNNING", cmd_vel=[0.1, 0.0, 0.0])
-                monitor.on_dry_target([0.25] * 12)
+                monitor.on_dry_target([0.25] * 20)
                 monitor.on_imu(quat=[1.0, 0.0, 0.0, 0.0], gyro=[0.0, 0.0, 0.0], accel=[0.0, 0.0, 9.81])
-                monitor.on_state([0.1] * 12, [0.2] * 12, [0.5] * 12)
+                monitor.on_state([0.1] * 20, [0.2] * 20, [0.5] * 20)
 
                 with request("/api/joints") as response:
                     snap = json.load(response)
@@ -308,9 +308,9 @@ class HttpRecordingTests(unittest.TestCase):
                     rows = list(csv.DictReader(io.StringIO(response.read().decode("utf-8-sig"))))
                     self.assertIn(name, response.headers["Content-Disposition"])
                 self.assertEqual(len(rows), 1)
-                self.assertEqual(rows[0]["joint_11_r_ankle_roll_q_rad"], "0.1")
-                self.assertEqual(rows[0]["joint_11_r_ankle_roll_q_target_rad"], "0.25")
-                self.assertEqual(rows[0]["joint_11_r_ankle_roll_tau_Nm"], "0.5")
+                self.assertEqual(rows[0]["joint_19_r_elbow_q_rad"], "0.1")
+                self.assertEqual(rows[0]["joint_19_r_elbow_q_target_rad"], "0.25")
+                self.assertEqual(rows[0]["joint_19_r_elbow_tau_Nm"], "0.5")
 
                 with self.assertRaises(HTTPError) as error:
                     request("/api/recordings/start", "POST", "https://other.example")
